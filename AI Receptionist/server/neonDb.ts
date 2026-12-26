@@ -14,7 +14,7 @@ let neonStatus: {
   connected: false,
   database: 'neondb',
   host: 'ep-icy-tooth-b3qcakop-pooler.c-4.ap-southeast-1.aws.neon.tech',
-  mode: 'hybrid_seed_active',
+  mode: 'production_real_data_only',
   lastChecked: ''
 };
 
@@ -86,7 +86,7 @@ export async function initNeonConnection(): Promise<typeof neonStatus> {
         connected: true,
         database: res.rows?.[0]?.db || 'neondb',
         host: 'ep-icy-tooth-b3qcakop-pooler.c-4.ap-southeast-1.aws.neon.tech',
-        mode: 'connected_with_seeded_test_data',
+        mode: 'production_real_data_only',
         lastChecked: new Date().toISOString()
       };
     } finally {

@@ -20,6 +20,13 @@ import {
   processVoiceCommandAI
 } from './ai';
 import { getNeonStatus, mirrorOrderToNeon } from './neonDb';
+import {
+  BoundedLruMap,
+  handleDemoApiRequest,
+  isDemoEmail,
+  isDemoToken,
+  loginDemoUser
+} from './demoData';
 
 function sendJson(res: ServerResponse, status: number, data: any) {
   res.statusCode = status;
@@ -58,7 +65,41 @@ function safeJsonParse<T>(str: string | null | undefined, fallback: T): T {
 }
 
 export const DUMMY_AI_MESSAGE_LIMIT = 5;
-const dummyAiUsageBySession = new Map<string, number>();
+const dummyAiUsageBySession = new BoundedLruMap<string, number>(10000, 60 * 60 * 1000);
+
+let lastSessionCleanupAt = 0;
+const SESSION_CLEANUP_INTERVAL_MS = 10 * 60 * 1000;
+
+function cleanupExpiredSessionsThrottled(db: ReturnType<typeof getDb>) {
+  const now = Date.now();
+  if (now - lastSessionCleanupAt < SESSION_CLEANUP_INTERVAL_MS) return;
+  lastSessionCleanupAt = now;
+  try {
+    db.prepare(`DELETE FROM sessions WHERE expires_at < ?`).run(new Date(now).toISOString());
+  } catch {
+    // Non-fatal background maintenance
+  }
+}
+
+function getOrCreateActiveCampaign(db: ReturnType<typeof getDb>) {
+  let campaign = db
+    .prepare(`SELECT * FROM ranking_campaigns WHERE status = 'active' ORDER BY created_at DESC LIMIT 1`)
+    .get() as any;
+  if (!campaign) {
+    const now = new Date().toISOString();
+    const endsAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
+    const campId = `camp_real_${crypto.randomUUID().slice(0, 8)}`;
+    const rules = { pricingModel: 'dynamic_scaling_step', stepPercent: 5, stepFloor: 0.01, openingBid: 0.1 };
+    db.prepare(`
+      INSERT INTO ranking_campaigns (
+        id, title, city, slot_count, min_opening_bid, min_bid_increment,
+        status, starts_at, ends_at, rules_json, created_at
+      ) VALUES (?, ?, 'All', 3, 0.10, 0.01, 'active', ?, ?, ?, ?)
+    `).run(campId, 'Placement Ranking', now, endsAt, JSON.stringify(rules), now);
+    campaign = db.prepare(`SELECT * FROM ranking_campaigns WHERE id = ?`).get(campId) as any;
+  }
+  return campaign;
+}
 
 function isRealNonDummyUser(user: AuthUser | null): boolean {
   return Boolean(user && !SEED_USER_IDS.has(user.id));
@@ -186,14 +227,37 @@ export async function handleApiRequest(req: IncomingMessage, res: ServerResponse
     return false;
   }
 
-  ensureSeeded();
-  const db = getDb();
   const parsedUrl = new URL(rawUrl, 'http://localhost');
   const pathname = parsedUrl.pathname;
   const method = (req.method || 'GET').toUpperCase();
-  const user = getAuthUserFromRequest(req);
+  const authHeader = String(req.headers['authorization'] || '');
+  const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
 
   try {
+    // Route ALL demo token requests purely to the bounded in-memory sandbox (zero DB access!)
+    if (isDemoToken(bearerToken)) {
+      return await handleDemoApiRequest(req, res, pathname, method, parsedUrl, bearerToken);
+    }
+
+    // Intercept demo logins BEFORE touching SQLite or PostgreSQL (parse body once)
+    let preParsedLoginBody: any = null;
+    if (pathname === '/api/auth/login' && method === 'POST') {
+      preParsedLoginBody = await parseBody(req);
+      const email = String(preParsedLoginBody.email || '').trim().toLowerCase();
+      if (isDemoEmail(email)) {
+        const result = loginDemoUser(email, String(preParsedLoginBody.password || ''));
+        sendJson(res, result.status, result.data);
+        return true;
+      }
+    }
+
+    ensureSeeded();
+    const db = getDb();
+    const user = getAuthUserFromRequest(req);
+    if (user) {
+      cleanupExpiredSessionsThrottled(db);
+    }
+
     // =========================================================================
     // 1. AUTHENTICATION & SESSION ENDPOINTS
     // =========================================================================
@@ -221,7 +285,7 @@ export async function handleApiRequest(req: IncomingMessage, res: ServerResponse
     }
 
     if (pathname === '/api/auth/login' && method === 'POST') {
-      const body = await parseBody(req);
+      const body = preParsedLoginBody ?? (await parseBody(req));
       const email = String(body.email || '').trim().toLowerCase();
       const password = String(body.password || '');
 
@@ -447,13 +511,13 @@ export async function handleApiRequest(req: IncomingMessage, res: ServerResponse
       // Recently Added
       const recentlyAdded = [...pool].sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()).slice(0, 4);
 
-      // Trending Food Items across restaurants
+      // Affordable Food Items across restaurants (lowest effective price first)
       const allFoodRows = db.prepare(`
         SELECT f.*, r.name as restaurant_name, r.slug as restaurant_slug, r.city as restaurant_city, r.rating_avg as restaurant_rating
         FROM food_items f
         JOIN restaurants r ON r.id = f.restaurant_id
         WHERE r.approval_status = 'approved' AND f.is_available = 1
-        ORDER BY f.is_trending DESC, f.order_count DESC
+        ORDER BY COALESCE(f.discounted_price, f.price) ASC, f.order_count DESC
         LIMIT 24
       `).all() as any[];
 
@@ -622,10 +686,7 @@ export async function handleApiRequest(req: IncomingMessage, res: ServerResponse
         return sendJson(res, 403, { error: 'You can only bid for your own restaurant.' }), true;
       }
 
-      const campaign = db.prepare(`SELECT * FROM ranking_campaigns WHERE status = 'active' ORDER BY created_at DESC LIMIT 1`).get() as any;
-      if (!campaign) {
-        return sendJson(res, 400, { error: 'No active ranking campaign found.' }), true;
-      }
+      const campaign = getOrCreateActiveCampaign(db);
 
       db.exec('BEGIN IMMEDIATE;');
       try {
@@ -747,10 +808,6 @@ export async function handleApiRequest(req: IncomingMessage, res: ServerResponse
         if (bidDiff !== 0) return bidDiff;
         return Number(b.rating_avg) - Number(a.rating_avg);
       });
-
-      // Increment search_appearances for matched restaurants
-      const updateSearchStmt = db.prepare(`UPDATE restaurants SET search_appearances = search_appearances + 1 WHERE id = ?`);
-      results.forEach(r => updateSearchStmt.run(r.id));
 
       sendJson(res, 200, {
         restaurants: results.map((r, index) => formatPublicRestaurant(r, r.active_bid_amount, index + 1)),
@@ -924,10 +981,15 @@ export async function handleApiRequest(req: IncomingMessage, res: ServerResponse
     if (pathname === '/api/ai/voice-command' && method === 'POST') {
       const body = await parseBody(req);
       const transcript = String(body.transcript || '').trim();
+      const audioBase64 = typeof body.audioBase64 === 'string' ? body.audioBase64.trim() : '';
+      const audioMimeType = typeof body.audioMimeType === 'string' ? body.audioMimeType.trim() : 'audio/webm';
       const formType = body.formType || null;
       const city = String(body.city || 'All').trim();
       const restaurantId = String(body.restaurantId || 'rest_abdul_ahad').trim();
-      if (!transcript) {
+      const history = Array.isArray(body.history) ? body.history.slice(-6) : [];
+      const userAddress = String(body.userAddress || user?.address || '').trim();
+      const userPhone = String(body.userPhone || user?.phone || '').trim();
+      if (!transcript && !audioBase64) {
         sendJson(res, 400, { error: 'Please speak or provide a voice transcript.' });
         return true;
       }
@@ -945,10 +1007,15 @@ export async function handleApiRequest(req: IncomingMessage, res: ServerResponse
       }
       const result = await processVoiceCommandAI({
         transcript,
+        audioBase64: audioBase64 || undefined,
+        audioMimeType: audioMimeType || undefined,
         formType,
         city,
         restaurantId,
-        userId: user?.id || null
+        userId: user?.id || null,
+        history,
+        userAddress,
+        userPhone
       });
       sendJson(res, 200, {
         ...result,
@@ -1942,10 +2009,7 @@ export async function handleApiRequest(req: IncomingMessage, res: ServerResponse
         const amount = Math.round(Number(body.amount) * 100) / 100;
         const notes = String(body.notes || '').trim();
 
-        const campaign = db.prepare(`SELECT * FROM ranking_campaigns WHERE status = 'active' ORDER BY created_at DESC LIMIT 1`).get() as any;
-        if (!campaign) {
-          return sendJson(res, 400, { error: 'No active ranking campaign is currently open for bidding.' }), true;
-        }
+        const campaign = getOrCreateActiveCampaign(db);
 
         db.exec('BEGIN IMMEDIATE;');
         try {

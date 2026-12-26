@@ -28,6 +28,9 @@ export const FREE_GEMINI_MODELS: FreeModelSpec[] = [
 // Per-model cooldown timestamps (epoch ms) so exhausted models are skipped automatically
 const modelCooldownUntil = new Map<string, number>();
 
+// Invalid API key cooldown timestamps (epoch ms) so known-bad keys fail in 0ms without network roundtrips
+const invalidKeyCooldownUntil = new Map<string, number>();
+
 // Cache GoogleGenAI client instances per key
 const clientCache = new Map<string, GoogleGenAI>();
 
@@ -51,6 +54,10 @@ function classifyError(err: any): {
   // Invalid API key / auth failure: do not loop through all models
   if (
     status === 401 ||
+    (status === 400 &&
+      (msg.includes('api key not valid') ||
+        msg.includes('api_key_invalid') ||
+        msg.includes('invalid api key'))) ||
     (status === 403 && (msg.includes('api key') || msg.includes('invalid') || msg.includes('permission')))
   ) {
     return { retryable: false, cooldownMs: 0, reason: 'invalid_api_key' };
@@ -134,6 +141,11 @@ export async function generateWithFreeModelFailover(
     throw new Error('GEMINI_API_KEY is not configured');
   }
 
+  const keyCooldownUntil = invalidKeyCooldownUntil.get(trimmedKey) || 0;
+  if (keyCooldownUntil > Date.now()) {
+    throw new Error('GEMINI_API_KEY is invalid (cached cooldown)');
+  }
+
   const ai = getClient(trimmedKey);
   const now = Date.now();
   const perModelTimeoutMs = params.perModelTimeoutMs ?? 9000;
@@ -194,6 +206,9 @@ export async function generateWithFreeModelFailover(
       console.warn(
         `[Gemini Router] ${candidate.id} failed (${info.reason}), switching to next free model...`
       );
+      if (info.reason === 'invalid_api_key') {
+        invalidKeyCooldownUntil.set(trimmedKey, Date.now() + 5 * 60 * 1000);
+      }
       if (!info.retryable) {
         break;
       }

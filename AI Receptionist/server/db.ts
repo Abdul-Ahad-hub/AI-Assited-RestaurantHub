@@ -26,8 +26,11 @@ export function getDb(): DatabaseSync {
   if (!dbInstance) {
     dbInstance = new DatabaseSync(DB_PATH);
     dbInstance.exec('PRAGMA journal_mode = WAL;');
+    dbInstance.exec('PRAGMA synchronous = NORMAL;');
     dbInstance.exec('PRAGMA foreign_keys = ON;');
-    dbInstance.exec('PRAGMA busy_timeout = 5000;');
+    dbInstance.exec('PRAGMA busy_timeout = 8000;');
+    dbInstance.exec('PRAGMA cache_size = -16000;');
+    dbInstance.exec('PRAGMA temp_store = MEMORY;');
     initSchema(dbInstance);
   }
   return dbInstance;
@@ -304,16 +307,97 @@ function initSchema(db: DatabaseSync) {
       updated_at TEXT NOT NULL
     );
 
+    CREATE INDEX IF NOT EXISTS idx_sessions_user_id ON sessions(user_id);
+    CREATE INDEX IF NOT EXISTS idx_sessions_expires_at ON sessions(expires_at);
+    CREATE INDEX IF NOT EXISTS idx_restaurants_owner ON restaurants(owner_id);
+    CREATE INDEX IF NOT EXISTS idx_restaurants_status_city ON restaurants(approval_status, city);
     CREATE INDEX IF NOT EXISTS idx_restaurants_city_status ON restaurants(city, approval_status);
     CREATE INDEX IF NOT EXISTS idx_restaurants_cuisine ON restaurants(cuisine);
+    CREATE INDEX IF NOT EXISTS idx_food_items_rest_avail ON food_items(restaurant_id, is_available);
     CREATE INDEX IF NOT EXISTS idx_food_items_restaurant ON food_items(restaurant_id, category_id);
     CREATE INDEX IF NOT EXISTS idx_food_items_name ON food_items(name);
     CREATE INDEX IF NOT EXISTS idx_orders_customer ON orders(customer_id, created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_orders_restaurant ON orders(restaurant_id, created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_reviews_restaurant ON reviews(restaurant_id, status);
+    CREATE INDEX IF NOT EXISTS idx_bids_campaign_status ON bids(campaign_id, status, amount DESC);
     CREATE INDEX IF NOT EXISTS idx_bids_campaign_amount ON bids(campaign_id, amount DESC);
     CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id, is_read, created_at DESC);
   `);
+
+  purgeLegacySeedData(db);
+}
+
+const LEGACY_SEED_USER_IDS = [
+  'usr_admin_1',
+  'usr_owner_abdul',
+  'usr_owner_zaffran',
+  'usr_owner_smash',
+  'usr_customer_1',
+  'usr_customer_2'
+];
+
+const LEGACY_SEED_RESTAURANT_IDS = [
+  'rest_abdul_ahad',
+  'rest_zaffran',
+  'rest_smash',
+  'rest_sakura',
+  'rest_napoli',
+  'rest_levant',
+  'rest_green',
+  'rest_cedar',
+  'rest_emerald',
+  'rest_pending_lahore'
+];
+
+const LEGACY_SEED_CAMPAIGN_IDS = ['camp_featured_top'];
+
+function purgeLegacySeedData(db: DatabaseSync) {
+  const userPlaceholders = LEGACY_SEED_USER_IDS.map(() => '?').join(',');
+  const seedRestPlaceholders = LEGACY_SEED_RESTAURANT_IDS.map(() => '?').join(',');
+  const campPlaceholders = LEGACY_SEED_CAMPAIGN_IDS.map(() => '?').join(',');
+
+  const hasLegacy =
+    (db.prepare(`SELECT COUNT(*) as cnt FROM users WHERE id IN (${userPlaceholders})`).get(...LEGACY_SEED_USER_IDS) as { cnt: number }).cnt > 0 ||
+    (db.prepare(`SELECT COUNT(*) as cnt FROM restaurants WHERE id IN (${seedRestPlaceholders}) OR owner_id IN (${userPlaceholders})`).get(...LEGACY_SEED_RESTAURANT_IDS, ...LEGACY_SEED_USER_IDS) as { cnt: number }).cnt > 0 ||
+    (db.prepare(`SELECT COUNT(*) as cnt FROM ranking_campaigns WHERE id IN (${campPlaceholders})`).get(...LEGACY_SEED_CAMPAIGN_IDS) as { cnt: number }).cnt > 0;
+
+  if (!hasLegacy) return;
+
+  const ownedLegacyRows = db
+    .prepare(`SELECT id FROM restaurants WHERE id IN (${seedRestPlaceholders}) OR owner_id IN (${userPlaceholders})`)
+    .all(...LEGACY_SEED_RESTAURANT_IDS, ...LEGACY_SEED_USER_IDS) as { id: string }[];
+
+  const targetRestIds = Array.from(
+    new Set([...LEGACY_SEED_RESTAURANT_IDS, ...ownedLegacyRows.map(r => r.id)])
+  );
+  const restPlaceholders = targetRestIds.map(() => '?').join(',');
+
+  db.exec('BEGIN IMMEDIATE;');
+  try {
+    db.prepare(`DELETE FROM reviews WHERE restaurant_id IN (${restPlaceholders}) OR customer_id IN (${userPlaceholders})`).run(...targetRestIds, ...LEGACY_SEED_USER_IDS);
+    db.prepare(`DELETE FROM order_items WHERE order_id IN (SELECT id FROM orders WHERE restaurant_id IN (${restPlaceholders}) OR customer_id IN (${userPlaceholders}))`).run(...targetRestIds, ...LEGACY_SEED_USER_IDS);
+    db.prepare(`DELETE FROM orders WHERE restaurant_id IN (${restPlaceholders}) OR customer_id IN (${userPlaceholders})`).run(...targetRestIds, ...LEGACY_SEED_USER_IDS);
+    db.prepare(`DELETE FROM payments WHERE restaurant_id IN (${restPlaceholders}) OR user_id IN (${userPlaceholders})`).run(...targetRestIds, ...LEGACY_SEED_USER_IDS);
+    db.prepare(`DELETE FROM bids WHERE restaurant_id IN (${restPlaceholders}) OR campaign_id IN (${campPlaceholders}) OR placed_by_user_id IN (${userPlaceholders})`).run(...targetRestIds, ...LEGACY_SEED_CAMPAIGN_IDS, ...LEGACY_SEED_USER_IDS);
+    db.prepare(`DELETE FROM favourites WHERE restaurant_id IN (${restPlaceholders}) OR user_id IN (${userPlaceholders})`).run(...targetRestIds, ...LEGACY_SEED_USER_IDS);
+    db.prepare(`DELETE FROM offers WHERE restaurant_id IN (${restPlaceholders})`).run(...targetRestIds);
+    db.prepare(`DELETE FROM restaurant_branches WHERE restaurant_id IN (${restPlaceholders})`).run(...targetRestIds);
+    db.prepare(`DELETE FROM food_items WHERE restaurant_id IN (${restPlaceholders})`).run(...targetRestIds);
+    db.prepare(`DELETE FROM menu_categories WHERE restaurant_id IN (${restPlaceholders})`).run(...targetRestIds);
+    db.prepare(`DELETE FROM notifications WHERE restaurant_id IN (${restPlaceholders}) OR user_id IN (${userPlaceholders})`).run(...targetRestIds, ...LEGACY_SEED_USER_IDS);
+    db.prepare(`DELETE FROM sessions WHERE user_id IN (${userPlaceholders})`).run(...LEGACY_SEED_USER_IDS);
+    db.prepare(`DELETE FROM ai_logs WHERE restaurant_id IN (${restPlaceholders}) OR user_id IN (${userPlaceholders})`).run(...targetRestIds, ...LEGACY_SEED_USER_IDS);
+    db.prepare(`DELETE FROM audit_logs WHERE actor_user_id IN (${userPlaceholders})`).run(...LEGACY_SEED_USER_IDS);
+    db.prepare(`DELETE FROM ranking_campaigns WHERE id IN (${campPlaceholders})`).run(...LEGACY_SEED_CAMPAIGN_IDS);
+    db.prepare(`DELETE FROM restaurants WHERE id IN (${restPlaceholders})`).run(...targetRestIds);
+    db.prepare(`DELETE FROM users WHERE id IN (${userPlaceholders})`).run(...LEGACY_SEED_USER_IDS);
+    db.exec('COMMIT;');
+  } catch (err) {
+    try {
+      db.exec('ROLLBACK;');
+    } catch {}
+    console.warn('Could not purge legacy seed data:', err);
+  }
 }
 
 export function recalculateRestaurantRating(db: DatabaseSync, restaurantId: string) {

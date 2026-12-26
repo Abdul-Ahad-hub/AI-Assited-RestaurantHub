@@ -27,7 +27,8 @@ export async function generateMenuDraftFromPrompt(
   restaurantName: string,
   defaultCuisine: string,
   userId: string,
-  restaurantId: string
+  restaurantId: string,
+  options?: { skipDbLog?: boolean }
 ): Promise<{
   summary: string;
   categoriesDetected: string[];
@@ -35,7 +36,6 @@ export async function generateMenuDraftFromPrompt(
   source: 'gemini' | 'smart_parser';
   modelUsed: string;
 }> {
-  const db = getDb();
   const apiKey = getGeminiApiKey();
   let items: StructuredMenuDraftItem[] = [];
   let summary = '';
@@ -140,18 +140,21 @@ Rules:
 
   const categoriesDetected = Array.from(new Set(items.map(i => i.categoryName)));
 
-  db.prepare(`
-    INSERT INTO ai_logs (id, user_id, restaurant_id, mode, prompt, tools_called_json, response_summary, created_at)
-    VALUES (?, ?, ?, 'menu_draft', ?, ?, ?, ?)
-  `).run(
-    `ail_${crypto.randomUUID().slice(0, 12)}`,
-    userId,
-    restaurantId,
-    prompt,
-    JSON.stringify(['extractStructuredMenuDraft']),
-    summary,
-    new Date().toISOString()
-  );
+  if (!options?.skipDbLog) {
+    const db = getDb();
+    db.prepare(`
+      INSERT INTO ai_logs (id, user_id, restaurant_id, mode, prompt, tools_called_json, response_summary, created_at)
+      VALUES (?, ?, ?, 'menu_draft', ?, ?, ?, ?)
+    `).run(
+      `ail_${crypto.randomUUID().slice(0, 12)}`,
+      userId,
+      restaurantId,
+      prompt,
+      JSON.stringify(['extractStructuredMenuDraft']),
+      summary,
+      new Date().toISOString()
+    );
+  }
 
   return { summary, categoriesDetected, items, source, modelUsed };
 }
@@ -222,31 +225,56 @@ function fallbackParseMenuDraft(prompt: string, defaultCuisine: string): Structu
   return results;
 }
 
+export interface AiDemoContext {
+  restaurants?: any[];
+  foods?: any[];
+  restaurantSnapshot?: {
+    name: string;
+    rating_avg: number;
+    review_count: number;
+    profile_views: number;
+    menu_views: number;
+    totalOrders: number;
+    totalRevenue: number;
+    foods: any[];
+    reviews: any[];
+  };
+  skipDbLog?: boolean;
+}
+
 export async function runCustomerDiscoveryAI(params: {
   query: string;
   city?: string;
   userId?: string | null;
+  demoContext?: AiDemoContext;
 }) {
-  const db = getDb();
   const q = params.query.trim();
   const lower = q.toLowerCase();
 
-  // Retrieve candidate restaurants and dishes from actual database
-  const allRestaurants = db.prepare(`
-    SELECT r.*,
-      (SELECT MAX(b.amount) FROM bids b JOIN ranking_campaigns c ON c.id = b.campaign_id WHERE b.restaurant_id = r.id AND c.status = 'active' AND b.status IN ('leading', 'active_runner_up')) as active_bid_amount
-    FROM restaurants r
-    WHERE r.approval_status = 'approved'
-    ORDER BY r.rating_avg DESC, r.review_count DESC
-  `).all() as any[];
+  let allRestaurants: any[];
+  let allFoods: any[];
 
-  const allFoods = db.prepare(`
-    SELECT f.*, r.name as restaurant_name, r.slug as restaurant_slug, r.city as restaurant_city, r.rating_avg as restaurant_rating, r.delivery_time_min, r.delivery_time_max
-    FROM food_items f
-    JOIN restaurants r ON r.id = f.restaurant_id
-    WHERE r.approval_status = 'approved' AND f.is_available = 1
-    ORDER BY f.order_count DESC
-  `).all() as any[];
+  if (params.demoContext?.restaurants && params.demoContext?.foods) {
+    allRestaurants = params.demoContext.restaurants;
+    allFoods = params.demoContext.foods;
+  } else {
+    const db = getDb();
+    allRestaurants = db.prepare(`
+      SELECT r.*,
+        (SELECT MAX(b.amount) FROM bids b JOIN ranking_campaigns c ON c.id = b.campaign_id WHERE b.restaurant_id = r.id AND c.status = 'active' AND b.status IN ('leading', 'active_runner_up')) as active_bid_amount
+      FROM restaurants r
+      WHERE r.approval_status = 'approved'
+      ORDER BY r.rating_avg DESC, r.review_count DESC
+    `).all() as any[];
+
+    allFoods = db.prepare(`
+      SELECT f.*, r.name as restaurant_name, r.slug as restaurant_slug, r.city as restaurant_city, r.rating_avg as restaurant_rating, r.delivery_time_min, r.delivery_time_max
+      FROM food_items f
+      JOIN restaurants r ON r.id = f.restaurant_id
+      WHERE r.approval_status = 'approved' AND f.is_available = 1
+      ORDER BY f.order_count DESC
+    `).all() as any[];
+  }
 
   // Filter based on intent in query
   let matchedRestaurants = [...allRestaurants];
@@ -366,17 +394,20 @@ Write a warm, helpful, concise 2-3 sentence recommendation referencing ONLY the 
     }
   }
 
-  db.prepare(`
-    INSERT INTO ai_logs (id, user_id, restaurant_id, mode, prompt, tools_called_json, response_summary, created_at)
-    VALUES (?, ?, NULL, 'customer_discovery', ?, ?, ?, ?)
-  `).run(
-    `ail_${crypto.randomUUID().slice(0, 12)}`,
-    params.userId || null,
-    q,
-    JSON.stringify(['searchRestaurants', 'searchFoodItems']),
-    aiAnswer.slice(0, 240),
-    new Date().toISOString()
-  );
+  if (!params.demoContext?.skipDbLog) {
+    const db = getDb();
+    db.prepare(`
+      INSERT INTO ai_logs (id, user_id, restaurant_id, mode, prompt, tools_called_json, response_summary, created_at)
+      VALUES (?, ?, NULL, 'customer_discovery', ?, ?, ?, ?)
+    `).run(
+      `ail_${crypto.randomUUID().slice(0, 12)}`,
+      params.userId || null,
+      q,
+      JSON.stringify(['searchRestaurants', 'searchFoodItems']),
+      aiAnswer.slice(0, 240),
+      new Date().toISOString()
+    );
+  }
 
   return {
     answer: aiAnswer,
@@ -390,20 +421,38 @@ export async function runRestaurantOwnerAssistant(params: {
   restaurantId: string;
   userId: string;
   prompt: string;
+  demoContext?: AiDemoContext;
 }) {
-  const db = getDb();
-  const restaurant = db.prepare(`SELECT * FROM restaurants WHERE id = ?`).get(params.restaurantId) as any;
-  if (!restaurant) {
-    throw new Error('Restaurant not found');
-  }
+  let restaurant: any;
+  let foods: any[];
+  let reviews: any[];
+  let totalOrders = 0;
+  let totalRevenue = 0;
 
-  const foods = db.prepare(`SELECT name, price, discounted_price, order_count, is_available FROM food_items WHERE restaurant_id = ? ORDER BY order_count DESC`).all(params.restaurantId) as any[];
-  const reviews = db.prepare(`SELECT rating, comment, customer_name, owner_reply FROM reviews WHERE restaurant_id = ? AND status = 'published' ORDER BY created_at DESC LIMIT 10`).all(params.restaurantId) as any[];
-  const orderStats = db.prepare(`
-    SELECT COUNT(*) as total_orders, COALESCE(SUM(total), 0) as total_revenue
-    FROM orders
-    WHERE restaurant_id = ? AND status != 'Cancelled'
-  `).get(params.restaurantId) as any;
+  if (params.demoContext?.restaurantSnapshot) {
+    const snap = params.demoContext.restaurantSnapshot;
+    restaurant = snap;
+    foods = snap.foods;
+    reviews = snap.reviews;
+    totalOrders = snap.totalOrders;
+    totalRevenue = snap.totalRevenue;
+  } else {
+    const db = getDb();
+    restaurant = db.prepare(`SELECT * FROM restaurants WHERE id = ?`).get(params.restaurantId) as any;
+    if (!restaurant) {
+      throw new Error('Restaurant not found');
+    }
+
+    foods = db.prepare(`SELECT name, price, discounted_price, order_count, is_available FROM food_items WHERE restaurant_id = ? ORDER BY order_count DESC`).all(params.restaurantId) as any[];
+    reviews = db.prepare(`SELECT rating, comment, customer_name, owner_reply FROM reviews WHERE restaurant_id = ? AND status = 'published' ORDER BY created_at DESC LIMIT 10`).all(params.restaurantId) as any[];
+    const orderStats = db.prepare(`
+      SELECT COUNT(*) as total_orders, COALESCE(SUM(total), 0) as total_revenue
+      FROM orders
+      WHERE restaurant_id = ? AND status != 'Cancelled'
+    `).get(params.restaurantId) as any;
+    totalOrders = orderStats?.total_orders || 0;
+    totalRevenue = Number(orderStats?.total_revenue || 0);
+  }
 
   const contextSnapshot = {
     name: restaurant.name,
@@ -411,8 +460,8 @@ export async function runRestaurantOwnerAssistant(params: {
     reviewCount: restaurant.review_count,
     profileViews: restaurant.profile_views,
     menuViews: restaurant.menu_views,
-    totalOrders: orderStats?.total_orders || 0,
-    totalRevenue: Number(orderStats?.total_revenue || 0).toFixed(2),
+    totalOrders,
+    totalRevenue: Number(totalRevenue || 0).toFixed(2),
     topDishes: foods.slice(0, 5),
     recentReviews: reviews.slice(0, 5)
   };
@@ -447,35 +496,113 @@ Provide actionable, data-backed advice based strictly on their real metrics, men
       `• **Recommended Action**: Consider running a 15% promotional offer on mid-week dinner combos or using the AI Menu Architect tab to expand high-margin add-ons and drinks.`;
   }
 
-  db.prepare(`
-    INSERT INTO ai_logs (id, user_id, restaurant_id, mode, prompt, tools_called_json, response_summary, created_at)
-    VALUES (?, ?, ?, 'restaurant_assistant', ?, ?, ?, ?)
-  `).run(
-    `ail_${crypto.randomUUID().slice(0, 12)}`,
-    params.userId,
-    params.restaurantId,
-    params.prompt,
-    JSON.stringify(['getRestaurantAnalytics', 'analyzeReviews']),
-    reply.slice(0, 240),
-    new Date().toISOString()
-  );
+  if (!params.demoContext?.skipDbLog) {
+    const db = getDb();
+    db.prepare(`
+      INSERT INTO ai_logs (id, user_id, restaurant_id, mode, prompt, tools_called_json, response_summary, created_at)
+      VALUES (?, ?, ?, 'restaurant_assistant', ?, ?, ?, ?)
+    `).run(
+      `ail_${crypto.randomUUID().slice(0, 12)}`,
+      params.userId,
+      params.restaurantId,
+      params.prompt,
+      JSON.stringify(['getRestaurantAnalytics', 'analyzeReviews']),
+      reply.slice(0, 240),
+      new Date().toISOString()
+    );
+  }
 
   return { reply, snapshot: contextSnapshot, modelUsed };
 }
 
+function stripMarkdownForSpeech(s: string): string {
+  return String(s || '')
+    .replace(/\*\*(.*?)\*\*/g, '$1')
+    .replace(/\*(.*?)\*/g, '$1')
+    .replace(/`([^`]*)`/g, '$1')
+    .replace(/^#+\s*/gm, '')
+    .replace(/^\s*[•\-]\s+/gm, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+const NUMBER_WORDS: Record<string, number> = {
+  a: 1,
+  an: 1,
+  one: 1,
+  two: 2,
+  three: 3,
+  four: 4,
+  five: 5,
+  six: 6,
+  seven: 7,
+  eight: 8,
+  nine: 9,
+  ten: 10
+};
+
+function extractQuantityBeforeDish(lowerText: string, dishIndex: number): number {
+  const before = lowerText.slice(Math.max(0, dishIndex - 18), dishIndex).trim();
+  const numMatch = before.match(/(?:^|\s)(\d{1,2})\s*(?:x|orders?|plates?|pieces?|portions?|of)?\s*$/i);
+  if (numMatch) {
+    const n = Number(numMatch[1]);
+    if (n >= 1 && n <= 20) return n;
+  }
+  const wordMatch = before.match(/(?:^|\s)(one|two|three|four|five|six|seven|eight|nine|ten|a|an)\s*(?:orders?|plates?|pieces?|portions?|of)?\s*$/i);
+  if (wordMatch) {
+    return NUMBER_WORDS[wordMatch[1].toLowerCase()] || 1;
+  }
+  return 1;
+}
+
+function isPureGreetingOrSmallTalk(text: string): boolean {
+  const cleaned = text.trim();
+  if (!cleaned) return false;
+  return /^(hi|hello|hey|assalam(?:\s*o\s*alaikum)?|salam|good\s+(?:morning|afternoon|evening)|how\s+are\s+you|who\s+are\s+you|help|what\s+can\s+you\s+do|thank(?:s|\s+you)|ok|okay|cool|great|bye|goodbye)[!.?,\s]*$/i.test(
+    cleaned
+  );
+}
+
+function buildDeterministicGreetingReply(text: string): string {
+  const lower = text.toLowerCase();
+  if (lower.includes('thank')) {
+    return "You're welcome! Let me know if you want to explore restaurants or place another order.";
+  }
+  if (lower.includes('bye') || lower.includes('goodbye')) {
+    return 'Goodbye! Tap the microphone anytime you are ready to order.';
+  }
+  if (lower.includes('help') || lower.includes('what can you do') || lower.includes('who are you')) {
+    return 'I can help you discover restaurants, check popular dishes, or place a food order by voice. Just tell me what you are craving or say order followed by the dish name.';
+  }
+  if (lower.includes('how are you')) {
+    return 'Doing great and ready to help you order! What are you in the mood to eat?';
+  }
+  return 'Hi! I am your Restaurant Hub voice assistant. Tell me what you feel like eating, or say order followed by a dish name to place an order.';
+}
+
 export async function processVoiceCommandAI(params: {
   transcript: string;
+  audioBase64?: string;
+  audioMimeType?: string;
   formType?: 'checkout' | 'profile' | 'register' | null;
   city?: string;
   restaurantId?: string;
   userId?: string | null;
+  history?: { role: string; text: string }[];
+  userAddress?: string;
+  userPhone?: string;
+  userRole?: 'customer' | 'restaurant_owner' | 'admin';
+  demoContext?: AiDemoContext;
 }): Promise<{
   action: 'form_fill' | 'order' | 'search' | 'reply';
+  transcript?: string;
   spokenReply: string;
   modelUsed?: string;
   fields?: Record<string, string>;
   orderData?: {
-    items: { name: string; quantity: number }[];
+    restaurantId: string;
+    restaurantName: string;
+    items: { foodItemId?: string; name: string; quantity: number; price: number }[];
     address: string;
     phone: string;
   };
@@ -486,8 +613,70 @@ export async function processVoiceCommandAI(params: {
     modelUsed?: string;
   };
 }> {
-  const text = (params.transcript || '').trim();
+  let text = (params.transcript || '').trim();
   const apiKey = getGeminiApiKey();
+
+  // 0. Audio transcription path when recorded audio is submitted directly
+  if (!text && params.audioBase64) {
+    if (!apiKey) {
+      return {
+        action: 'reply',
+        transcript: '',
+        spokenReply:
+          'I could not transcribe recorded audio right now because the AI API key needs to be updated. Please type your request below or use Chrome or Edge live voice.',
+        modelUsed: 'fallback'
+      };
+    }
+
+    try {
+      const resp = await generateWithFreeModelFailover(apiKey, {
+        perModelTimeoutMs: 4500,
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              {
+                text: 'Transcribe the spoken audio accurately into plain English text only. Do not add commentary or quotes. If silent or unintelligible, return empty string.'
+              },
+              {
+                inlineData: {
+                  mimeType: params.audioMimeType || 'audio/webm',
+                  data: params.audioBase64
+                }
+              }
+            ]
+          }
+        ]
+      });
+      text = (resp.text || '').replace(/^["']|["']$/g, '').trim();
+      if (!text) {
+        return {
+          action: 'reply',
+          transcript: '',
+          spokenReply: 'I did not catch any speech. Please tap the mic and speak clearly.',
+          modelUsed: resp.modelUsed
+        };
+      }
+    } catch (err) {
+      console.warn('Gemini audio transcription failed:', err);
+      return {
+        action: 'reply',
+        transcript: '',
+        spokenReply:
+          'I could not transcribe recorded audio right now because the AI API key needs to be updated. Please type your request below or use Chrome or Edge live voice.',
+        modelUsed: 'fallback'
+      };
+    }
+  }
+
+  if (!text) {
+    return {
+      action: 'reply',
+      transcript: '',
+      spokenReply: 'I did not catch any speech. Please tap the mic and speak clearly.',
+      modelUsed: 'fallback'
+    };
+  }
 
   // 1. If opened from a form ("AI Fill with Voice"), extract form fields
   if (params.formType) {
@@ -498,6 +687,7 @@ export async function processVoiceCommandAI(params: {
     if (apiKey) {
       try {
         const resp = await generateWithFreeModelFailover(apiKey, {
+          perModelTimeoutMs: 4500,
           requireJsonSchema: true,
           contents: `Extract form fields from the user's spoken voice input for a "${params.formType}" form on Restaurant Hub.
 User said: "${text}"
@@ -540,7 +730,7 @@ Possible fields to extract (only include fields mentioned or implied by the user
         if (resp.text) {
           modelUsed = resp.modelUsed;
           const parsed = JSON.parse(resp.text);
-          spokenReply = parsed.spokenReply || spokenReply;
+          spokenReply = stripMarkdownForSpeech(parsed.spokenReply || spokenReply);
           for (const key of [
             'name',
             'email',
@@ -564,23 +754,31 @@ Possible fields to extract (only include fields mentioned or implied by the user
       }
     }
 
-    // Deterministic fallback parser if Gemini is unavailable or missed a pattern
-    if (Object.keys(extractedFields).length === 0) {
+    // Deterministic regex supplement: fill any obvious fields Gemini omitted or if offline
+    if (!extractedFields.phone) {
       const phoneMatch = text.match(/(?:\+?\d[\d\s-]{7,14}\d)/);
       if (phoneMatch) extractedFields.phone = phoneMatch[0].trim();
+    }
 
+    if (!extractedFields.email) {
       const emailMatch = text.match(/([a-zA-Z0-9._-]+@[a-zA-Z0-9._-]+\.[a-zA-Z]+)/);
       if (emailMatch) extractedFields.email = emailMatch[1].trim();
+    }
 
+    if (!extractedFields.city) {
       const cityMatch = text.match(/\b(Karachi|Lahore|Islamabad)\b/i);
       if (cityMatch) {
         extractedFields.city =
           cityMatch[1].charAt(0).toUpperCase() + cityMatch[1].slice(1).toLowerCase();
       }
+    }
 
-      const codeMatch = text.match(/(?:code|promo|coupon)\s+(?:is\s+)?([A-Za-z0-9]{4,12})/i);
+    if (!extractedFields.offerCode) {
+      const codeMatch = text.match(/(?:promo\s+code|coupon\s+code|discount\s+code|code|promo|coupon)\s+(?:is\s+)?([A-Za-z0-9]{4,12})/i);
       if (codeMatch) extractedFields.offerCode = codeMatch[1].toUpperCase();
+    }
 
+    if (Object.keys(extractedFields).length === 0) {
       const nameMatch = text.match(/(?:my name is|name is|i am)\s+([A-Za-z ]+?)(?:,|\.|and|phone|address|email|$)/i);
       if (nameMatch) extractedFields.name = nameMatch[1].trim();
 
@@ -597,22 +795,191 @@ Possible fields to extract (only include fields mentioned or implied by the user
 
     return {
       action: 'form_fill',
+      transcript: text,
       spokenReply,
       modelUsed,
       fields: extractedFields
     };
   }
 
-  // 2. General Voice Command (Search or Order)
+  // 2. Greeting / small talk / help path (natural conversational reply)
+  if (isPureGreetingOrSmallTalk(text)) {
+    let spokenReply = buildDeterministicGreetingReply(text);
+    let modelUsed = 'fallback';
+    if (apiKey) {
+      try {
+        const resp = await generateWithFreeModelFailover(apiKey, {
+          perModelTimeoutMs: 4500,
+          contents: `You are the friendly Restaurant Hub voice concierge. Respond briefly in 1 or 2 natural spoken sentences (plain text, no markdown, no bullets) to: "${text}". Invite them to ask about restaurants or place a food order.`
+        });
+        if (resp.text) {
+          spokenReply = stripMarkdownForSpeech(resp.text);
+          modelUsed = resp.modelUsed;
+        }
+      } catch {}
+    }
+    return {
+      action: 'reply',
+      transcript: text,
+      spokenReply,
+      modelUsed
+    };
+  }
+
+  // 3. Order intent detection & real DB food item matching
+  const hasOrderIntent =
+    /\b(order|buy|place an order|place order|get me|send me|deliver|i want|i would like|i'd like|bring me)\b/i.test(
+      text
+    );
+
+  if (hasOrderIntent) {
+    const lowerText = text.toLowerCase();
+    const availableFoods = (
+      params.demoContext?.foods
+        ? params.demoContext.foods
+        : getDb().prepare(`
+            SELECT f.id, f.restaurant_id, f.name, f.price, f.discounted_price, r.name as restaurant_name
+            FROM food_items f
+            JOIN restaurants r ON r.id = f.restaurant_id
+            WHERE r.approval_status = 'approved' AND f.is_available = 1
+          `).all()
+    ) as {
+      id: string;
+      restaurant_id: string;
+      name: string;
+      price: number;
+      discounted_price: number | null;
+      restaurant_name: string;
+    }[];
+
+    // Sort longest dish names first and prioritize active restaurantId
+    const sortedFoods = [...availableFoods].sort((a, b) => {
+      const aPri = a.restaurant_id === params.restaurantId ? 1 : 0;
+      const bPri = b.restaurant_id === params.restaurantId ? 1 : 0;
+      if (b.name.length !== a.name.length) return b.name.length - a.name.length;
+      return bPri - aPri;
+    });
+
+    const matchedItems: {
+      restaurantId: string;
+      restaurantName: string;
+      foodItemId: string;
+      name: string;
+      quantity: number;
+      price: number;
+      idx: number;
+    }[] = [];
+
+    const matchedSpans: { start: number; end: number }[] = [];
+    for (const food of sortedFoods) {
+      const dishLower = food.name.toLowerCase();
+      const idx = lowerText.indexOf(dishLower);
+      if (idx === -1) continue;
+      const end = idx + dishLower.length;
+      const overlaps = matchedSpans.some(s => !(end <= s.start || idx >= s.end));
+      if (overlaps) continue;
+      const alreadyAdded = matchedItems.some(m => m.name.toLowerCase() === dishLower);
+      if (alreadyAdded) continue;
+
+      matchedSpans.push({ start: idx, end });
+      const quantity = extractQuantityBeforeDish(lowerText, idx);
+      const unitPrice =
+        food.discounted_price !== null && food.discounted_price !== undefined
+          ? Number(food.discounted_price)
+          : Number(food.price);
+      matchedItems.push({
+        restaurantId: food.restaurant_id,
+        restaurantName: food.restaurant_name,
+        foodItemId: food.id,
+        name: food.name,
+        quantity,
+        price: unitPrice,
+        idx
+      });
+    }
+
+    if (matchedItems.length > 0) {
+      // Group by restaurant (prefer params.restaurantId if present, else first matched item's restaurant)
+      const targetRestId = matchedItems.some(m => m.restaurantId === params.restaurantId)
+        ? params.restaurantId!
+        : matchedItems[0].restaurantId;
+      const orderItems = matchedItems.filter(m => m.restaurantId === targetRestId);
+      const restaurantName = orderItems[0].restaurantName;
+
+      const phoneMatch = text.match(/(?:\+?\d[\d\s-]{6,14}\d)/);
+      const phone = (phoneMatch ? phoneMatch[0].trim() : params.userPhone || '').trim();
+
+      const addrMatch = text.match(/(?:deliver to|address is|at|to)\s+([^,.]+(?:,[^,.]+)?)/i);
+      let spokenAddress = addrMatch ? addrMatch[1].trim() : '';
+      // Avoid mistaking "to order" or phone digits for an address
+      if (spokenAddress && (/^(order|buy|eat|me|us)\b/i.test(spokenAddress) || spokenAddress.length < 5)) {
+        spokenAddress = '';
+      }
+      const address = (spokenAddress || params.userAddress || '').trim();
+
+      const summaryList = orderItems.map(i => `${i.quantity} ${i.name}`).join(' and ');
+
+      if (address.length >= 5 && phone.length >= 6) {
+        return {
+          action: 'order',
+          transcript: text,
+          spokenReply: `Got it! Placing your order for ${summaryList} from ${restaurantName} right now.`,
+          modelUsed: 'voice_order_matcher',
+          orderData: {
+            restaurantId: targetRestId,
+            restaurantName,
+            items: orderItems.map(i => ({
+              foodItemId: i.foodItemId,
+              name: i.name,
+              quantity: i.quantity,
+              price: i.price
+            })),
+            address,
+            phone
+          }
+        };
+      }
+
+      const missingParts: string[] = [];
+      if (address.length < 5) missingParts.push('your delivery address');
+      if (phone.length < 6) missingParts.push('your phone number');
+
+      return {
+        action: 'reply',
+        transcript: text,
+        spokenReply: `I found ${summaryList} from ${restaurantName} on the menu! Please tell me ${missingParts.join(' and ')} so I can place the order.`,
+        modelUsed: 'voice_order_matcher'
+      };
+    }
+  }
+
+  // 4. General Voice Command (Owner assistant OR Customer discovery)
+  if (params.userRole === 'restaurant_owner' && params.restaurantId) {
+    const ownerRes = await runRestaurantOwnerAssistant({
+      restaurantId: params.restaurantId,
+      userId: params.userId || 'owner',
+      prompt: text,
+      demoContext: params.demoContext
+    });
+    return {
+      action: 'reply',
+      transcript: text,
+      spokenReply: stripMarkdownForSpeech(ownerRes.reply),
+      modelUsed: ownerRes.modelUsed
+    };
+  }
+
   const discovery = await runCustomerDiscoveryAI({
     query: text,
     city: params.city || 'All',
-    userId: params.userId
+    userId: params.userId,
+    demoContext: params.demoContext
   });
 
   return {
     action: 'search',
-    spokenReply: discovery.answer,
+    transcript: text,
+    spokenReply: stripMarkdownForSpeech(discovery.answer),
     modelUsed: discovery.modelUsed,
     searchData: discovery
   };
