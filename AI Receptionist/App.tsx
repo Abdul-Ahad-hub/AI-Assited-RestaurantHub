@@ -27,12 +27,11 @@ import {
 
 const App: React.FC = () => {
   const [view, setView] = useState<NavTabId>('home');
-  // Default to user location ('NearMe')
-  const [selectedCity, setSelectedCity] = useState<string>('NearMe');
-  const [userLocation, setUserLocation] = useState<UserLocationState>(DEFAULT_USER_LOCATION);
-  const [selectedRestaurantId, setSelectedRestaurantId] = useState<string>('rest_abdul_ahad');
+  const [selectedCity, setSelectedCity] = useState<string>('All');
+  const [userLocation] = useState<UserLocationState>(DEFAULT_USER_LOCATION);
+  const [selectedRestaurantId, setSelectedRestaurantId] = useState<string>('');
 
-  // Theme State (Orange + Dark Mode toggle)
+  // Theme State (Royal Purple + Dark Mode toggle)
   const [darkMode, setDarkMode] = useState<boolean>(() => {
     try {
       return localStorage.getItem('rh_dark_mode') === 'true';
@@ -47,13 +46,6 @@ const App: React.FC = () => {
       localStorage.setItem('rh_dark_mode', String(darkMode));
     } catch {}
   }, [darkMode]);
-
-  // Request user geolocation on initial mount
-  useEffect(() => {
-    requestUserGeolocation().then(coords => {
-      setUserLocation(coords);
-    });
-  }, []);
 
   // Auth & User State
   const [user, setUser] = useState<UserProfile | null>(null);
@@ -98,7 +90,6 @@ const App: React.FC = () => {
   const [searchSortBy, setSearchSortBy] = useState('recommended');
   const [searchResults, setSearchResults] = useState<Restaurant[]>([]);
   const [loadingSearch, setLoadingSearch] = useState(false);
-  const [topRatedList, setTopRatedList] = useState<Restaurant[]>([]);
 
   // Conversational AI Discovery Inline State
   const [aiDiscoveryResult, setAiDiscoveryResult] = useState<{
@@ -108,11 +99,11 @@ const App: React.FC = () => {
   } | null>(null);
   const [loadingAiDiscovery, setLoadingAiDiscovery] = useState(false);
 
-  // Food Discovery State
+  // Food Discovery State (default sorted by cheapest first)
   const [foodQuery, setFoodQuery] = useState('');
   const [foodCuisine, setFoodCuisine] = useState('All');
   const [foodMaxPrice, setFoodMaxPrice] = useState(0);
-  const [foodSortBy, setFoodSortBy] = useState('popular');
+  const [foodSortBy, setFoodSortBy] = useState('price_low');
   const [discoveredFoods, setDiscoveredFoods] = useState<MenuItem[]>([]);
   const [loadingFoods, setLoadingFoods] = useState(false);
 
@@ -137,6 +128,8 @@ const App: React.FC = () => {
   const [selectedItem, setSelectedItem] = useState<MenuItem | null>(null);
   const [selectedItemRestaurant, setSelectedItemRestaurant] = useState<{ id: string; name: string } | null>(null);
   const [isChatOpen, setIsChatOpen] = useState(false);
+  const [startVoiceOnOpen, setStartVoiceOnOpen] = useState(false);
+  const [directTalkTrigger, setDirectTalkTrigger] = useState(0);
   const [voiceContextRestaurant, setVoiceContextRestaurant] = useState<Restaurant | null>(null);
   const [voiceContextMenu, setVoiceContextMenu] = useState<MenuItem[]>([]);
   const [voiceFormType, setVoiceFormType] = useState<VoiceFormFillType>(null);
@@ -146,16 +139,26 @@ const App: React.FC = () => {
     (formType: VoiceFormFillType, onFill: (fields: Record<string, string>) => void) => {
       voiceFormCallbackRef.current = onFill;
       setVoiceFormType(formType);
+      setStartVoiceOnOpen(true);
       setIsChatOpen(true);
     },
     []
   );
 
-  // Compute effective API city filter ('NearMe' maps to detected userLocation.city or 'All')
-  const apiCityFilter = useMemo(() => {
-    if (selectedCity === 'NearMe') return 'All';
-    return selectedCity;
-  }, [selectedCity]);
+  const handleStartDirectVoiceAi = useCallback(() => {
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.getVoices();
+      } catch {}
+    }
+    voiceFormCallbackRef.current = null;
+    setVoiceFormType(null);
+    setStartVoiceOnOpen(true);
+    setDirectTalkTrigger(n => n + 1);
+    setIsChatOpen(true);
+  }, []);
+
+  const apiCityFilter = selectedCity;
 
   // Attach distanceKm from user's coordinates to any restaurant list
   const enrichWithDistance = useCallback(
@@ -206,6 +209,13 @@ const App: React.FC = () => {
           city: data.user.city || 'Karachi',
           address: data.user.address || ''
         });
+        if (data.user.role === 'restaurant_owner') {
+          setView(prev =>
+            ['owner', 'live-bidding', 'why-us', 'restaurant-detail'].includes(prev) ? prev : 'owner'
+          );
+        } else if (data.user.role === 'admin') {
+          setView(prev => (prev === 'home' ? 'admin' : prev));
+        }
       }
     } catch {
       setUser(null);
@@ -302,36 +312,29 @@ const App: React.FC = () => {
     loadHomeData();
   }, [loadHomeData]);
 
+  // Strict role guard: restaurant owners manage their catalog & bidding, never customer search
   useEffect(() => {
-    if (view === 'top-rated') {
-      apiFetch(`/api/restaurants?sortBy=rating&city=${encodeURIComponent(apiCityFilter)}`)
-        .then(data => {
-          const rated = ((data.restaurants || []) as Restaurant[]).filter(r => r.review_count > 0);
-          setTopRatedList(rated);
-        })
-        .catch(() => setTopRatedList([]));
+    if (
+      user?.role === 'restaurant_owner' &&
+      ['home', 'best-restaurants', 'food', 'offers', 'account'].includes(view)
+    ) {
+      setView('owner');
     }
-  }, [view, apiCityFilter, user]);
+  }, [user?.role, view]);
 
   useEffect(() => {
-    if (view === 'best-restaurants' || view === 'nearest-restaurants' || view === 'live-bidding') {
+    if (view === 'best-restaurants' || view === 'live-bidding') {
       runRestaurantSearch();
-    } else if (view === 'trending-food') {
+    } else if (view === 'food') {
       runFoodDiscovery();
     } else if (view === 'account' && user) {
       loadCustomerDashboard();
     }
   }, [view, runRestaurantSearch, runFoodDiscovery, loadCustomerDashboard, user]);
 
-  // Handle city / GPS selector change
-  const handleSelectCity = async (cityVal: string) => {
+  // Handle city filter change
+  const handleSelectCity = (cityVal: string) => {
     setSelectedCity(cityVal);
-    if (cityVal === 'NearMe') {
-      const coords = await requestUserGeolocation();
-      setUserLocation(coords);
-    } else if (cityVal !== 'All') {
-      setUserLocation(getCoordinatesForCity(cityVal));
-    }
   };
 
   // Handlers
@@ -492,32 +495,35 @@ const App: React.FC = () => {
     items: OrderItem[],
     address: string,
     phone: string,
-    restaurantId = 'rest_abdul_ahad'
-  ) => {
-    try {
-      const res = await apiFetch('/api/orders', {
-        method: 'POST',
-        body: JSON.stringify({
-          restaurantId,
-          items,
-          address,
-          phone,
-          customerName: user?.name || 'AI Customer',
-          orderType: 'delivery',
-          source: 'voice_ai'
-        })
-      });
-      setCustomerDashboard(prev => ({
-        ...prev,
-        orders: [res.order, ...prev.orders]
-      }));
-      await refreshLiveOrders();
+    restaurantId = 'rest_abdul_ahad',
+    options?: { keepOpen?: boolean }
+  ): Promise<{ orderNumber?: string; total?: number } | null> => {
+    const res = await apiFetch('/api/orders', {
+      method: 'POST',
+      body: JSON.stringify({
+        restaurantId,
+        items,
+        address,
+        phone,
+        customerName: user?.name || 'AI Customer',
+        orderType: 'delivery',
+        source: 'voice_ai'
+      })
+    });
+    setCustomerDashboard(prev => ({
+      ...prev,
+      orders: [res.order, ...prev.orders]
+    }));
+    await refreshLiveOrders();
+    if (!options?.keepOpen) {
       setIsChatOpen(false);
       setView('account');
       setAccountTab('orders');
-    } catch (err) {
-      console.error('AI order creation error:', err);
     }
+    return {
+      orderNumber: res?.order?.order_number,
+      total: res?.order?.total
+    };
   };
 
   const handleCancelOrder = async (orderId: string) => {
@@ -581,21 +587,16 @@ const App: React.FC = () => {
     [enrichWithDistance, homeData.sponsoredRestaurants]
   );
 
-  const nearestSortedRestaurants = useMemo(() => {
-    const list = enrichWithDistance(
-      searchResults.length > 0 ? searchResults : [...homeData.topRated, ...homeData.nearby]
-    );
-    // Deduplicate by id and sort by distanceKm ascending
-    const seen = new Set<string>();
-    const unique = list.filter(r => {
-      if (seen.has(r.id)) return false;
-      seen.add(r.id);
-      return true;
-    });
-    return unique.sort((a, b) => (a.distanceKm ?? 999) - (b.distanceKm ?? 999));
-  }, [enrichWithDistance, searchResults, homeData.topRated, homeData.nearby]);
+  // Cheapest dishes first on homepage
+  const affordableHomeFood = useMemo(
+    () =>
+      [...homeData.trendingFood].sort(
+        (a, b) => Number(a.discounted_price ?? a.price) - Number(b.discounted_price ?? b.price)
+      ),
+    [homeData.trendingFood]
+  );
 
-  // Combine customer's own active orders + seeded dummy live orders for the Live Order Status Bar
+  // Combine customer's own active orders + live orders for the Live Order Status Bar
   const activeOrdersForBanner = useMemo(() => {
     const combined = [...customerDashboard.orders, ...(homeData.liveOrders || [])];
     const seen = new Set<string>();
@@ -615,23 +616,12 @@ const App: React.FC = () => {
         activeTab={view}
         onSelectTab={tab => setView(tab)}
         selectedCity={selectedCity}
-        userLocation={userLocation}
         onChangeCity={handleSelectCity}
-        onDetectGpsLocation={async () => {
-          const coords = await requestUserGeolocation();
-          setUserLocation(coords);
-          setSelectedCity('NearMe');
-        }}
         darkMode={darkMode}
         onToggleDarkMode={() => setDarkMode(d => !d)}
         cartCount={cart.reduce((s, i) => s + i.quantity, 0)}
         user={user}
         unreadNotifications={unreadNotifications}
-        onOpenAiChat={() => {
-          setVoiceContextRestaurant(null);
-          setVoiceContextMenu([]);
-          setIsChatOpen(true);
-        }}
         onOpenAuth={() => (user ? setIsAuthModalOpen(true) : setView('home'))}
         onLogout={handleLogout}
       />
@@ -670,7 +660,7 @@ const App: React.FC = () => {
                 await loadAuthSession();
                 await loadHomeData();
                 if (loggedInUser.role === 'restaurant_owner') {
-                  setView('live-bidding');
+                  setView('owner');
                 } else if (loggedInUser.role === 'admin') {
                   setView('admin');
                 } else {
@@ -685,8 +675,8 @@ const App: React.FC = () => {
           AUTHENTICATED MAIN VIEW ROUTER (ROLE-BASED)
          =================================================================== */
       <main className="flex-1">
-        {/* VIEW 1: CUSTOMER HOMEPAGE (Customer Role Only) */}
-        {view === 'home' && (
+        {/* VIEW 1: CUSTOMER HOMEPAGE (Customer & Admin Only — Never Restaurant Owners) */}
+        {view === 'home' && user.role !== 'restaurant_owner' && (
           <div className="space-y-10 pb-20">
             <HeroSection
               omniInput={searchQuery}
@@ -705,6 +695,7 @@ const App: React.FC = () => {
                   setView(tab);
                 }
               }}
+              onStartVoiceAi={handleStartDirectVoiceAi}
             />
 
             {/* Main Homepage Content Container */}
@@ -712,7 +703,7 @@ const App: React.FC = () => {
               {/* LIVE INTERACTIVE ORDER STATUS BAR (Only shown when real orders are placed) */}
               <LiveOrderBanner
                 orders={activeOrdersForBanner}
-                canChangeStatus={user?.role === 'restaurant_owner' || user?.role === 'admin'}
+                canChangeStatus={user?.role === 'admin'}
                 onStatusChange={async (orderId, newStatus) => {
                   try {
                     const targetOrder = activeOrdersForBanner.find(o => o.id === orderId);
@@ -783,66 +774,37 @@ const App: React.FC = () => {
                 )}
               </section>
 
-              {/* 2. Trending Food Items Across Restaurants */}
+              {/* 2. Affordable Food Items Across Restaurants (Lowest Price First) */}
               <section className="rh-surface-muted p-6 sm:p-8 rounded-3xl">
                 <div className="rh-section-header">
                   <div>
-                    <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#F97316]">
-                      Most Ordered Right Now
+                    <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#7C3AED] dark:text-[#a78bfa]">
+                      Zero Commission Prices
                     </span>
-                    <h2 className="text-xl font-extrabold">Trending Food</h2>
+                    <h2 className="text-xl font-extrabold">Affordable Food</h2>
                     <p className="text-xs rh-text-muted">
-                      Compare signature dishes and order directly from top kitchens
+                      Lowest priced dishes first, up to 30% less than delivery apps
                     </p>
                   </div>
                   <button
-                    onClick={() => setView('trending-food')}
+                    onClick={() => {
+                      setFoodSortBy('price_low');
+                      setView('food');
+                    }}
                     className="rh-btn-primary px-4 py-2 rounded-xl text-xs font-extrabold"
                   >
-                    Explore All Trending Food →
+                    Browse All Food →
                   </button>
                 </div>
 
                 <div className="rh-grid-foods">
-                  {homeData.trendingFood.map(item => (
+                  {affordableHomeFood.map(item => (
                     <MenuCard
-                      key={`tf_${item.id}`}
+                      key={`af_${item.id}`}
                       item={item}
                       showRestaurantBadge={true}
                       onClick={it => handleSelectMenuItem(it)}
                       onRestaurantClick={rid => handleOpenRestaurant(rid)}
-                    />
-                  ))}
-                </div>
-              </section>
-
-              {/* 3. Nearest Restaurants (Based on User Location) */}
-              <section>
-                <div className="rh-section-header">
-                  <div>
-                    <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#F97316]">
-                      <i className="fas fa-location-arrow mr-1"></i> {userLocation.label}
-                    </span>
-                    <h2 className="text-xl font-extrabold">Nearest Restaurants</h2>
-                    <p className="text-xs rh-text-muted">
-                      Sorted by proximity to your current location & fastest delivery
-                    </p>
-                  </div>
-                  <button
-                    onClick={() => setView('nearest-restaurants')}
-                    className="text-xs font-extrabold text-[#F97316] hover:underline"
-                  >
-                    View Nearest Map & List →
-                  </button>
-                </div>
-                <div className="rh-grid-restaurants">
-                  {nearestSortedRestaurants.slice(0, 3).map(rest => (
-                    <RestaurantCard
-                      key={`near_${rest.id}`}
-                      restaurant={rest}
-                      onClick={handleOpenRestaurant}
-                      isFavourite={homeData.favouriteIds.includes(rest.id)}
-                      onToggleFavourite={handleToggleFavourite}
                     />
                   ))}
                 </div>
@@ -965,7 +927,7 @@ const App: React.FC = () => {
         )}
 
         {/* VIEW 2: RESTAURANTS LIST (customer view: search, filter, one restaurant per row) */}
-        {view === 'best-restaurants' && (
+        {view === 'best-restaurants' && user.role !== 'restaurant_owner' && (
           <div className="rh-container py-8 space-y-6 pb-20">
             <div className="rh-surface rounded-2xl p-6 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-4">
@@ -1103,51 +1065,38 @@ const App: React.FC = () => {
           </div>
         )}
 
-        {/* VIEW 2B: TOP RATED (organic reviews only, separate low priority page) */}
-        {view === 'top-rated' && (
-          <div className="rh-container py-8 space-y-6 pb-20">
-            <div className="rh-surface rounded-2xl p-6">
-              <h1 className="text-2xl font-extrabold">Top Rated</h1>
-              <p className="text-xs rh-text-muted">
-                Restaurants ordered purely by customer reviews
-              </p>
-            </div>
-
-            {topRatedList.length === 0 ? (
-              <div className="rh-surface rounded-2xl p-12 text-center space-y-2">
-                <p className="text-base font-extrabold">No rated restaurants yet</p>
-                <p className="text-xs rh-text-muted">
-                  Ratings appear after customers review the restaurants they ordered from.
-                </p>
-              </div>
-            ) : (
-              <div className="rh-grid-restaurants">
-                {enrichWithDistance(topRatedList).map(rest => (
-                  <RestaurantCard
-                    key={`rated_${rest.id}`}
-                    restaurant={rest}
-                    onClick={handleOpenRestaurant}
-                    isFavourite={homeData.favouriteIds.includes(rest.id)}
-                    onToggleFavourite={handleToggleFavourite}
-                  />
-                ))}
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* VIEW 3: TRENDING FOOD */}
-        {view === 'trending-food' && (
+        {/* VIEW 3: FOOD (Price Comparison & Cheapest First) */}
+        {view === 'food' && user.role !== 'restaurant_owner' && (
           <div className="rh-container py-8 space-y-6 pb-20">
             <div className="rh-surface rounded-2xl p-6 space-y-4">
               <div>
-                <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#F97316]">
-                  Dish-First Search & Price Comparison
-                </span>
-                <h1 className="text-2xl font-extrabold">Trending Food Across Restaurants</h1>
+                <h1 className="text-2xl font-extrabold">Food</h1>
                 <p className="text-xs rh-text-muted">
-                  Compare prices, portions, and ratings for dishes across all verified kitchens
+                  Compare dishes by price across kitchens with zero commission markups
                 </p>
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                {[
+                  { value: 0, label: 'All Prices' },
+                  { value: 8, label: 'Under $8' },
+                  { value: 12, label: 'Under $12' },
+                  { value: 15, label: 'Under $15' },
+                  { value: 20, label: 'Under $20' }
+                ].map(p => (
+                  <button
+                    key={p.value}
+                    type="button"
+                    onClick={() => setFoodMaxPrice(p.value)}
+                    className={`px-3.5 py-1.5 rounded-xl text-xs font-extrabold transition-colors ${
+                      foodMaxPrice === p.value
+                        ? 'bg-[#7C3AED] text-white'
+                        : 'rh-surface-muted rh-text-muted hover:text-[#7C3AED]'
+                    }`}
+                  >
+                    {p.label}
+                  </button>
+                ))}
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
@@ -1155,8 +1104,8 @@ const App: React.FC = () => {
                   type="text"
                   value={foodQuery}
                   onChange={e => setFoodQuery(e.target.value)}
-                  placeholder="Search dish e.g. Biryani, Smash Burger, Pizza..."
-                  className="rh-surface-muted rounded-xl px-4 py-2.5 font-semibold outline-none focus:border-[#F97316]"
+                  placeholder="Search dish e.g. Biryani, Burger, Pizza..."
+                  className="rh-surface-muted rounded-xl px-4 py-2.5 font-semibold outline-none focus:border-[#7C3AED]"
                 />
                 <select
                   value={foodCuisine}
@@ -1177,7 +1126,8 @@ const App: React.FC = () => {
                   className="rh-surface-muted rounded-xl px-3.5 py-2.5 font-bold"
                 >
                   <option value={0}>Any Dish Price</option>
-                  <option value={10}>Under $10</option>
+                  <option value={8}>Under $8</option>
+                  <option value={12}>Under $12</option>
                   <option value={15}>Under $15</option>
                   <option value={20}>Under $20</option>
                 </select>
@@ -1186,17 +1136,24 @@ const App: React.FC = () => {
                   onChange={e => setFoodSortBy(e.target.value)}
                   className="rh-surface-muted rounded-xl px-3.5 py-2.5 font-bold"
                 >
-                  <option value="popular">Sort: Most Trending</option>
                   <option value="price_low">Sort: Lowest Price First</option>
                   <option value="price_high">Sort: Highest Price First</option>
                   <option value="rating">Sort: Restaurant Rating</option>
+                  <option value="popular">Sort: Most Ordered</option>
                 </select>
               </div>
             </div>
 
             {loadingFoods ? (
               <div className="py-16 text-center text-xs font-bold rh-text-muted">
-                Loading trending food...
+                Loading food...
+              </div>
+            ) : discoveredFoods.length === 0 ? (
+              <div className="rh-surface rounded-2xl p-12 text-center space-y-2">
+                <p className="text-base font-extrabold">No dishes match these filters</p>
+                <p className="text-xs rh-text-muted">
+                  Try increasing the price filter or searching for another dish.
+                </p>
               </div>
             ) : (
               <div className="rh-grid-foods">
@@ -1214,52 +1171,8 @@ const App: React.FC = () => {
           </div>
         )}
 
-        {/* VIEW 4: NEAREST RESTAURANTS (Default User Location + Maps Ready) */}
-        {view === 'nearest-restaurants' && (
-          <div className="rh-container py-8 space-y-6 pb-20">
-            <div className="rh-surface rounded-2xl p-6 flex flex-wrap items-center justify-between gap-4">
-              <div className="space-y-1">
-                <div className="inline-flex items-center gap-2 text-xs font-extrabold text-[#F97316]">
-                  <i className="fas fa-location-arrow"></i>
-                  <span>Active GPS Location: {userLocation.label}</span>
-                  <span className="text-[11px] rh-text-muted font-semibold">
-                    ({userLocation.latitude.toFixed(4)}, {userLocation.longitude.toFixed(4)})
-                  </span>
-                </div>
-                <h1 className="text-2xl font-extrabold">Nearest Restaurants Around You</h1>
-                <p className="text-xs rh-text-muted">
-                  Automatically sorted by distance from your location. Maps API ready for live turn-by-turn routing.
-                </p>
-              </div>
-              <button
-                onClick={async () => {
-                  const coords = await requestUserGeolocation();
-                  setUserLocation(coords);
-                  setSelectedCity('NearMe');
-                }}
-                className="rh-btn-primary px-4 py-2.5 rounded-xl text-xs font-extrabold flex items-center gap-2"
-              >
-                <i className="fas fa-crosshairs"></i>
-                <span>Refresh My GPS Location</span>
-              </button>
-            </div>
-
-            <div className="rh-grid-restaurants">
-              {nearestSortedRestaurants.map(rest => (
-                <RestaurantCard
-                  key={`nearest_tab_${rest.id}`}
-                  restaurant={rest}
-                  onClick={handleOpenRestaurant}
-                  isFavourite={homeData.favouriteIds.includes(rest.id)}
-                  onToggleFavourite={handleToggleFavourite}
-                />
-              ))}
-            </div>
-          </div>
-        )}
-
         {/* VIEW 5: SPECIAL OFFERS */}
-        {view === 'offers' && (
+        {view === 'offers' && user.role !== 'restaurant_owner' && (
           <div className="rh-container py-8 space-y-6 pb-20">
             <div className="rh-hero-gradient rounded-2xl p-8 text-white">
               <h1 className="text-3xl font-extrabold">Verified Restaurant Offers & Promo Codes</h1>
@@ -1318,7 +1231,7 @@ const App: React.FC = () => {
         )}
 
         {/* VIEW 7: CUSTOMER ACCOUNT & CART/ORDERS */}
-        {view === 'account' && (
+        {view === 'account' && user.role !== 'restaurant_owner' && (
           <div className="max-w-5xl mx-auto px-4 sm:px-6 py-8 space-y-6 pb-20">
             <div className="rh-surface rounded-2xl p-6 flex flex-wrap items-center justify-between gap-4">
               <div className="flex items-center gap-3.5">
@@ -1591,9 +1504,9 @@ const App: React.FC = () => {
           <AdminView onClose={() => setView('home')} />
         )}
 
-        {/* VIEW 10: DEDICATED LIVE BIDDING & PAID RANKING PAGE (RESTAURANT OWNER & ADMIN ONLY) */}
+        {/* VIEW 10: CLEAN PLACEMENT RANKING & BIDDING PAGE (RESTAURANT OWNER & ADMIN ONLY) */}
         {view === 'live-bidding' && (user?.role === 'restaurant_owner' || user?.role === 'admin') && (
-          <div className="rh-container py-8 space-y-8 pb-20">
+          <div className="rh-container py-8 pb-20">
             <LiveBiddingShowcase
               biddingOverview={homeData.biddingOverview}
               onSelectRestaurant={handleOpenRestaurant}
@@ -1604,40 +1517,7 @@ const App: React.FC = () => {
                 await loadHomeData();
                 await runRestaurantSearch();
               }}
-              compact={false}
             />
-
-            <section className="space-y-4">
-              <div className="rh-section-header">
-                <div>
-                  <span className="text-[10px] font-extrabold uppercase tracking-wider text-amber-500">
-                    <i className="fas fa-trophy mr-1"></i> Live Ranking Standings
-                  </span>
-                  <h2 className="text-xl font-extrabold">Where each restaurant stands</h2>
-                  <p className="text-xs rh-text-muted">
-                    Customers see this same order as a plain restaurant list, without any bid amounts. Bid higher to move up.
-                  </p>
-                </div>
-              </div>
-              <div className="space-y-4">
-                {(searchResults.length > 0 ? enrichWithDistance(searchResults) : topRatedWithDistance).map((rest, idx) => {
-                  const bidInfo = homeData.biddingOverview?.allRestaurants?.find(
-                    (b: any) => b.id === rest.id
-                  );
-                  return (
-                    <RankedRestaurantRow
-                      key={`bid_page_${rest.id}`}
-                      restaurant={rest}
-                      rank={idx + 1}
-                      showRank={true}
-                      onClick={handleOpenRestaurant}
-                      showBidMoneyForOwner={true}
-                      ownerBidAmount={Number(bidInfo?.activeBid || 0)}
-                    />
-                  );
-                })}
-              </div>
-            </section>
           </div>
         )}
 
@@ -1664,12 +1544,14 @@ const App: React.FC = () => {
           isOpen={isChatOpen}
           onOpen={() => {
             setVoiceFormType(null);
+            setStartVoiceOnOpen(false);
             voiceFormCallbackRef.current = null;
             setIsChatOpen(true);
           }}
           onClose={() => {
             setIsChatOpen(false);
             setVoiceFormType(null);
+            setStartVoiceOnOpen(false);
           }}
           onOrderPlaced={handleAIAgentOrder}
           activeRestaurant={voiceContextRestaurant}
@@ -1677,9 +1559,21 @@ const App: React.FC = () => {
           selectedCity={apiCityFilter}
           onSelectRestaurant={rid => handleOpenRestaurant(rid)}
           voiceFormType={voiceFormType}
-          startInVoiceMode={Boolean(voiceFormType)}
+          startInVoiceMode={startVoiceOnOpen || Boolean(voiceFormType)}
+          directTalkTrigger={directTalkTrigger}
           isDemoUser={isDemoUser}
           initialDemoAiRemaining={demoAiRemaining}
+          userPhone={user.phone || ''}
+          userAddress={user.address || ''}
+          userRole={user.role}
+          ownerRestaurantId={ownedRestaurants[0]?.id || ''}
+          onNavigateToOrders={() => {
+            setIsChatOpen(false);
+            setVoiceFormType(null);
+            setStartVoiceOnOpen(false);
+            setView('account');
+            setAccountTab('orders');
+          }}
           onPromptSignIn={() => {
             handleLogout();
           }}
@@ -1752,23 +1646,24 @@ const App: React.FC = () => {
                   {user.role === 'customer' && (
                     <>
                       <li>
-                        <button onClick={() => setView('top-rated')} className="hover:text-[#7C3AED]">
-                          Top Rated
-                        </button>
-                      </li>
-                      <li>
-                        <button onClick={() => setView('trending-food')} className="hover:text-[#7C3AED]">
-                          Trending Food
-                        </button>
-                      </li>
-                      <li>
-                        <button onClick={() => setView('nearest-restaurants')} className="hover:text-[#7C3AED]">
-                          Nearest Restaurants
+                        <button
+                          onClick={() => {
+                            setFoodSortBy('price_low');
+                            setView('food');
+                          }}
+                          className="hover:text-[#7C3AED]"
+                        >
+                          Food
                         </button>
                       </li>
                       <li>
                         <button onClick={() => setView('offers')} className="hover:text-[#7C3AED]">
                           Special Offers
+                        </button>
+                      </li>
+                      <li>
+                        <button onClick={() => setView('why-us')} className="hover:text-[#7C3AED]">
+                          Why Us
                         </button>
                       </li>
                     </>
@@ -1782,13 +1677,13 @@ const App: React.FC = () => {
                 <h4 className="font-extrabold uppercase tracking-wider">Restaurant Partners</h4>
                 <ul className="space-y-1.5 rh-text-muted font-semibold">
                   <li>
-                    <button onClick={() => setView('owner')} className="hover:text-[#7C3AED]">
-                      Orders, Menu & Store
+                    <button onClick={() => setView('live-bidding')} className="hover:text-[#7C3AED]">
+                      Bidding
                     </button>
                   </li>
                   <li>
-                    <button onClick={() => setView('live-bidding')} className="hover:text-[#7C3AED]">
-                      Bidding & Rank
+                    <button onClick={() => setView('owner')} className="hover:text-[#7C3AED]">
+                      Dashboard
                     </button>
                   </li>
                   {user.role === 'admin' && (

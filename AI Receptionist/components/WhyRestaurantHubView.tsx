@@ -12,25 +12,25 @@ export const WhyRestaurantHubView: React.FC<WhyRestaurantHubViewProps> = ({
 }) => {
   const pillars = [
     {
-      icon: 'fa-hand-holding-usd',
-      badge: '100% Order Revenue Kept',
-      title: 'Zero Commission Marketplace',
+      icon: 'fa-tag',
+      badge: 'Save Up to 30%',
+      title: 'Up to 30% More Affordable Food',
       description:
-        'Traditional food apps take up to 30% commission on every order, forcing kitchens to inflate prices. Restaurant Hub takes zero commission on food orders so restaurants protect their profit margins and customers pay authentic kitchen menu prices.'
+        'Traditional delivery apps charge restaurants up to 30% commission per order, pushing menu prices higher for everyone. Restaurant Hub charges zero order commission so diners pay honest prices and kitchens keep 100% of every sale.'
     },
     {
       icon: 'fa-gavel',
-      badge: 'Fair & Transparent Spotlight',
-      title: 'Live Bidding for #1 Best Restaurant',
+      badge: 'Transparent Placement',
+      title: 'Fair Placement Bidding',
       description:
-        'Instead of opaque algorithms, restaurants choose their own budget in a live auction that starts at just a few cents. Raises grow gradually, so small kitchens can compete and the top spot goes to whoever values it most.'
+        'Instead of hidden ad fees, restaurants choose their own budget in a straightforward placement ranking that starts at a few cents. Small kitchens can compete fairly and control exactly what they spend.'
     },
     {
       icon: 'fa-microphone',
-      badge: 'Hands Free Speed',
-      title: 'Voice & Chat AI Ecosystem',
+      badge: 'Voice & Chat AI',
+      title: 'Smooth Voice & Chat Assistance',
       description:
-        'Customers can talk to the AI Assistant to discover food, auto fill checkout forms by voice, and track live kitchen status updates. Restaurant partners use the AI Menu Architect to turn plain text into published menus in seconds.'
+        'Customers can talk naturally to our AI Agent to find affordable dishes, fill forms by voice, and track orders in real time. Restaurants turn plain descriptions into published menus in seconds.'
     }
   ];
 
@@ -39,21 +39,21 @@ export const WhyRestaurantHubView: React.FC<WhyRestaurantHubViewProps> = ({
       {/* Hero Banner */}
       <div className="rh-hero-gradient rounded-3xl p-8 sm:p-12 text-white space-y-4">
         <span className="inline-block bg-white/20 px-3.5 py-1 rounded-full text-xs font-extrabold uppercase tracking-wider">
-          Why Restaurant Hub Exists
+          Why Restaurant Hub
         </span>
         <h1 className="text-3xl sm:text-4xl font-extrabold leading-tight max-w-3xl">
-          Built for Customers Who Want Real Menu Prices and Restaurants That Refuse to Lose 30% Commission
+          Making Food Up to 30% More Affordable for Diners and Fair for Every Kitchen
         </h1>
         <p className="text-sm sm:text-base text-white/90 max-w-2xl leading-relaxed">
-          We replaced per order commissions with transparent live ranking auctions and an intelligent voice and chat AI ordering experience.
+          We removed heavy per order commissions and replaced them with transparent placement bidding and direct voice and chat AI assistance.
         </p>
         <div className="pt-2 flex flex-wrap gap-3">
           <button
             type="button"
-            onClick={() => onSelectTab('best-restaurants')}
+            onClick={() => onSelectTab('food')}
             className="bg-white text-[#7c3aed] px-5 py-3 rounded-xl text-xs sm:text-sm font-extrabold shadow-md hover:opacity-95"
           >
-            Explore Restaurants
+            Browse Affordable Food
           </button>
           <button
             type="button"
@@ -70,7 +70,7 @@ export const WhyRestaurantHubView: React.FC<WhyRestaurantHubViewProps> = ({
         {pillars.map(p => (
           <div key={p.title} className="rh-card p-6 sm:p-7 flex flex-col justify-between space-y-4">
             <div className="space-y-3">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <div className="w-12 h-12 rounded-2xl bg-[#f5f3ff] dark:bg-[#7c3aed]/20 text-[#7c3aed] dark:text-[#a78bfa] flex items-center justify-center text-xl">
                   <i className={`fas ${p.icon}`}></i>
                 </div>
@@ -85,12 +85,12 @@ export const WhyRestaurantHubView: React.FC<WhyRestaurantHubViewProps> = ({
         ))}
       </div>
 
-      {/* Comparison Table: Restaurant Hub vs Legacy Aggregators */}
+      {/* Comparison Table */}
       <div className="rh-surface rounded-3xl p-6 sm:p-8 space-y-5">
         <div>
           <h3 className="text-xl font-extrabold">How Restaurant Hub Compares</h3>
           <p className="text-xs rh-text-muted mt-1">
-            Why kitchens and diners are switching to our direct marketplace model
+            Lower meal prices for customers and full revenue control for restaurants
           </p>
         </div>
 
@@ -107,32 +107,32 @@ export const WhyRestaurantHubView: React.FC<WhyRestaurantHubViewProps> = ({
             </thead>
             <tbody className="divide-y divide-gray-200 dark:divide-gray-800">
               <tr>
+                <td className="py-3.5 px-4 font-bold">Food Affordability</td>
+                <td className="py-3.5 px-4 font-extrabold text-emerald-600 dark:text-emerald-400">
+                  Up to 30% lower menu prices
+                </td>
+                <td className="py-3.5 px-4 rh-text-muted">Marked up to cover commissions</td>
+              </tr>
+              <tr>
                 <td className="py-3.5 px-4 font-bold">Order Commission</td>
                 <td className="py-3.5 px-4 font-extrabold text-emerald-600 dark:text-emerald-400">
-                  0% Commission on Food Orders
+                  0% commission on food orders
                 </td>
                 <td className="py-3.5 px-4 rh-text-muted">25% to 35% per order</td>
               </tr>
               <tr>
-                <td className="py-3.5 px-4 font-bold">Best Restaurant Ranking</td>
+                <td className="py-3.5 px-4 font-bold">Placement Ranking</td>
                 <td className="py-3.5 px-4 font-extrabold text-[#7c3aed] dark:text-[#a78bfa]">
-                  Transparent Live Bidding (start from cents)
+                  Transparent bidding starting from cents
                 </td>
-                <td className="py-3.5 px-4 rh-text-muted">Hidden ad fees & opaque algorithms</td>
+                <td className="py-3.5 px-4 rh-text-muted">Hidden ad fees &amp; opaque algorithms</td>
               </tr>
               <tr>
-                <td className="py-3.5 px-4 font-bold">Voice & Chat AI Ordering</td>
+                <td className="py-3.5 px-4 font-bold">AI Voice &amp; Chat</td>
                 <td className="py-3.5 px-4 font-extrabold text-emerald-600 dark:text-emerald-400">
-                  Built in Voice Form Fill & AI Concierge
+                  Direct voice agent and menu builder
                 </td>
-                <td className="py-3.5 px-4 rh-text-muted">Manual typing only</td>
-              </tr>
-              <tr>
-                <td className="py-3.5 px-4 font-bold">Live Order Status Bar</td>
-                <td className="py-3.5 px-4 font-extrabold text-emerald-600 dark:text-emerald-400">
-                  Instant Kitchen to Customer Status Stepper
-                </td>
-                <td className="py-3.5 px-4 rh-text-muted">Delayed third party status</td>
+                <td className="py-3.5 px-4 rh-text-muted">Manual browsing only</td>
               </tr>
             </tbody>
           </table>

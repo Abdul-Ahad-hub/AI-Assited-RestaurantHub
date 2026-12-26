@@ -5,35 +5,37 @@ interface HeroSectionProps {
   omniInput: string;
   onChangeOmniInput: (val: string) => void;
   onSubmitSearch: (e: React.FormEvent) => void;
-  onSelectTab: (tab: NavTabId) => void;
+  onSelectTab?: (tab: NavTabId) => void;
+  onStartVoiceAi: () => void;
 }
 
 export const HeroSection: React.FC<HeroSectionProps> = ({
   omniInput,
   onChangeOmniInput,
   onSubmitSearch,
-  onSelectTab
+  onStartVoiceAi
 }) => {
   return (
     <section className="rh-hero-gradient rh-hero-section">
       <div className="rh-container text-center space-y-6">
-        <h1 className="text-4xl sm:text-5xl md:text-6xl font-extrabold tracking-tight leading-tight">
-          Everything's here
-        </h1>
+        <div className="space-y-3 max-w-3xl mx-auto">
+          <h1 className="text-4xl sm:text-5xl md:text-6xl font-extrabold tracking-tight leading-tight">
+            Everything is here
+          </h1>
+          <p className="text-white/90 text-sm sm:text-base md:text-lg max-w-2xl mx-auto font-medium leading-relaxed">
+            The best and the most affordable food near you
+          </p>
+        </div>
 
-        <p className="text-white/90 text-sm sm:text-base md:text-lg max-w-2xl mx-auto font-medium leading-relaxed">
-          Discover top restaurants, order your favorite food in seconds, or let AI place your order by chat or voice.
-        </p>
-
-        {/* Clean Dedicated Search Bar (Search Only — AI is on bottom-right corner) */}
+        {/* Dedicated Search Bar */}
         <form onSubmit={onSubmitSearch} className="rh-search-bar">
-          <i className="fas fa-search text-[#1a73e8] dark:text-[#8ab4f8] text-base shrink-0"></i>
+          <i className="fas fa-search text-[#7c3aed] dark:text-[#a78bfa] text-base shrink-0"></i>
           <input
             type="text"
             value={omniInput}
             onChange={e => onChangeOmniInput(e.target.value)}
-            placeholder="Search restaurants, cuisines, or dishes..."
-            className="flex-1 bg-transparent text-sm sm:text-base font-semibold text-[#202124] dark:text-[#e8eaed] placeholder-[#5f6368] dark:placeholder-[#9aa0a6] outline-none py-2.5"
+            placeholder="Search restaurants, cuisines, or affordable dishes..."
+            className="flex-1 bg-transparent text-sm sm:text-base font-semibold text-[#1e1b2e] dark:text-[#f3f0ff] placeholder-[#645f77] dark:placeholder-[#a39bb8] outline-none py-2.5"
           />
           <button
             type="submit"
@@ -43,32 +45,20 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
           </button>
         </form>
 
-        {/* Quick Task Shortcuts (Customer Discovery Only) */}
-        <div className="pt-1 flex flex-wrap items-center justify-center gap-2.5">
+        {/* Circular Mic CTA Directly Below Search Bar */}
+        <div className="pt-2 flex flex-col items-center gap-2.5">
           <button
             type="button"
-            onClick={() => onSelectTab('best-restaurants')}
-            className="bg-white text-[#7c3aed] hover:opacity-95 px-4 py-2 rounded-full text-xs font-extrabold flex items-center gap-2 transition-all shadow-md"
+            onClick={onStartVoiceAi}
+            aria-label="Talk to your agent"
+            title="Talk to your agent"
+            className="w-16 h-16 rounded-full bg-white text-[#7c3aed] shadow-xl flex items-center justify-center hover:scale-105 active:scale-95 transition-transform"
           >
-            <i className="fas fa-trophy"></i>
-            <span>Best Restaurants</span>
+            <i className="fas fa-microphone text-2xl"></i>
           </button>
-          <button
-            type="button"
-            onClick={() => onSelectTab('trending-food')}
-            className="bg-white/15 hover:bg-white hover:text-[#7c3aed] text-white px-4 py-2 rounded-full text-xs font-extrabold flex items-center gap-2 transition-all border border-white/25"
-          >
-            <i className="fas fa-fire"></i>
-            <span>Trending Food</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => onSelectTab('nearest-restaurants')}
-            className="bg-white/15 hover:bg-white hover:text-[#7c3aed] text-white px-4 py-2 rounded-full text-xs font-extrabold flex items-center gap-2 transition-all border border-white/25"
-          >
-            <i className="fas fa-location-arrow"></i>
-            <span>Nearest Restaurants</span>
-          </button>
+          <span className="text-xs sm:text-sm font-bold text-white/95 tracking-wide">
+            Talk to your agent
+          </span>
         </div>
       </div>
     </section>

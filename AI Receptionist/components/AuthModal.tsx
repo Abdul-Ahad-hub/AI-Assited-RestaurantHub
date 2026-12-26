@@ -420,12 +420,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           {/* Eye catching intro */}
           <div className="space-y-5 text-center lg:text-left">
             <h1 className="text-4xl sm:text-5xl xl:text-6xl font-extrabold tracking-tight leading-[1.05]">
-              Hungry? Just say it.
-              <span className="block text-[#7c3aed] dark:text-[#a78bfa]">We'll handle the rest.</span>
+              Everything is here.
+              <span className="block text-[#7c3aed] dark:text-[#a78bfa]">The best and the most affordable food.</span>
             </h1>
             <p className="text-sm sm:text-base rh-text-muted max-w-xl mx-auto lg:mx-0 leading-relaxed">
-              Tell our assistant what you feel like and your order is placed. Restaurants keep every
-              dollar of their sales, so you get honest menu prices.
+              Zero commission for kitchens keeps food genuinely affordable. Order naturally by voice or chat, or manage your restaurant catalog in one place.
             </p>
             {onOpenWhyUs && (
               <button

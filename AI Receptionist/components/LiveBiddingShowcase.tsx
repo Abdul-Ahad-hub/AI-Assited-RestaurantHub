@@ -30,8 +30,7 @@ export const LiveBiddingShowcase: React.FC<LiveBiddingShowcaseProps> = ({
   biddingOverview,
   onBidSuccess,
   onSelectRestaurant,
-  selectableRestaurantIds,
-  compact = false
+  selectableRestaurantIds
 }) => {
   const allRestaurants = biddingOverview?.allRestaurants || [];
   const biddableRestaurants = selectableRestaurantIds
@@ -44,12 +43,12 @@ export const LiveBiddingShowcase: React.FC<LiveBiddingShowcaseProps> = ({
   const [selectedRestId, setSelectedRestId] = useState<string>(
     biddableRestaurants[0]?.id || ''
   );
-  const [bidAmount, setBidAmount] = useState<string>(String(minNextBid));
-  const [submitting, setSubmitting] = useState(false);
+  const [bidAmount, setBidAmount] = useState<string>(minNextBid.toFixed(2));
+  const [submittingId, setSubmittingId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   useEffect(() => {
-    setBidAmount(String(minNextBid));
+    setBidAmount(minNextBid.toFixed(2));
   }, [minNextBid]);
 
   useEffect(() => {
@@ -60,160 +59,102 @@ export const LiveBiddingShowcase: React.FC<LiveBiddingShowcaseProps> = ({
 
   if (!biddingOverview) return null;
 
-  const topBidders = allRestaurants
-    .filter(r => r.activeBid > 0)
-    .sort((a, b) => b.activeBid - a.activeBid)
-    .slice(0, 3);
-
-  const handlePlaceBid = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (submitting) return;
-    setSubmitting(true);
+  const submitBid = async (restaurantId: string, amount: number) => {
+    if (!restaurantId || submittingId) return;
+    setSubmittingId(restaurantId);
     setFeedback(null);
     try {
       const res = await apiFetch('/api/bidding/public-bid', {
         method: 'POST',
         body: JSON.stringify({
-          restaurantId: selectedRestId,
-          amount: Number(bidAmount),
-          notes: 'Live Spotlight Ranking Bid'
+          restaurantId,
+          amount,
+          notes: 'Placement Ranking Bid'
         })
       });
       setFeedback({
         type: 'ok',
-        text: `${res.restaurantName} is now #1 in Best Restaurants with a $${Number(res.amount).toFixed(2)} bid!`
+        text: `Bid updated. ${res.restaurantName} is now ranked #1 at $${Number(res.amount).toFixed(2)}.`
       });
       await onBidSuccess();
     } catch (err: any) {
       setFeedback({
         type: 'err',
-        text: err?.message || 'Could not place bid'
+        text: err?.message || 'Could not place bid.'
       });
     } finally {
-      setSubmitting(false);
+      setSubmittingId(null);
     }
   };
 
+  const handleFormSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await submitBid(selectedRestId, Number(bidAmount));
+  };
+
+  const rankedRows = [...allRestaurants].sort((a, b) => {
+    const diff = Number(b.activeBid || 0) - Number(a.activeBid || 0);
+    if (diff !== 0) return diff;
+    return a.name.localeCompare(b.name);
+  });
+
   return (
-    <div className="rh-surface rounded-3xl p-5 sm:p-7 border-2 border-[#7c3aed]/35 shadow-md space-y-5">
-      {/* Header Row */}
-      <div className="flex flex-wrap items-center justify-between gap-4">
+    <div className="space-y-6">
+      {/* Clean Header */}
+      <div className="flex flex-wrap items-end justify-between gap-4">
         <div className="space-y-1">
-          <div className="inline-flex items-center gap-2 bg-[#f5f3ff] dark:bg-[#7c3aed]/20 text-[#7c3aed] dark:text-[#a78bfa] px-3 py-1 rounded-full text-[11px] font-extrabold uppercase tracking-wider">
-            <i className="fas fa-gavel"></i>
-            <span>Live Best Restaurant Bidding Arena</span>
-          </div>
-          <h2 className="text-xl sm:text-2xl font-extrabold">
-            Restaurants Bid Live to Claim #1 Best Restaurant Spot
-          </h2>
-          <p className="text-xs rh-text-muted">
-            Zero order commission. Restaurants compete transparently for top discovery placement with bids that start at a few cents and rise gradually as the top bid grows.
+          <h1 className="text-2xl font-bold tracking-tight">Placement Ranking</h1>
+          <p className="text-sm rh-text-muted">
+            Restaurants are listed in bid order. Higher bids appear first to customers, with zero commission on orders.
           </p>
         </div>
 
-        {/* Live Auction Metrics Pill */}
-        <div className="flex items-center gap-3 rh-surface-muted px-4 py-3 rounded-2xl">
+        <div className="flex items-center gap-6 rh-surface rounded-xl px-5 py-3 text-sm">
           <div>
-            <span className="text-[10px] font-extrabold uppercase tracking-wider rh-text-muted block">
-              Current #1 Bid
-            </span>
-            <span className="text-xl font-extrabold text-[#7c3aed] dark:text-[#a78bfa]">
-              ${highestBid.toFixed(2)}
-            </span>
+            <span className="block text-[11px] font-medium rh-text-muted">Top Bid</span>
+            <span className="text-lg font-bold tabular-nums">${highestBid.toFixed(2)}</span>
           </div>
-          <div className="h-8 w-px bg-gray-300 dark:bg-gray-700"></div>
+          <div className="h-8 w-px bg-[#e4e1ee] dark:bg-[#322b47]"></div>
           <div>
-            <span className="text-[10px] font-extrabold uppercase tracking-wider rh-text-muted block">
-              Next Qualifying Bid
-            </span>
-            <span className="text-xl font-extrabold text-emerald-600 dark:text-emerald-400">
-              ${minNextBid.toFixed(2)}+
+            <span className="block text-[11px] font-medium rh-text-muted">Minimum Next Bid</span>
+            <span className="text-lg font-bold tabular-nums text-[#7c3aed] dark:text-[#a78bfa]">
+              ${minNextBid.toFixed(2)}
             </span>
           </div>
         </div>
       </div>
 
-      {/* Top 3 Live Bidding Leaderboard + Instant Bid Form */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
-        {/* Top 3 Leaderboard Slots */}
-        <div className="lg:col-span-7 grid grid-cols-1 sm:grid-cols-3 gap-3">
-          {topBidders.map((item, index) => {
-            const rank = index + 1;
-            return (
-              <div
-                key={item.id}
-                onClick={() => onSelectRestaurant(item.id)}
-                className={`p-4 rounded-2xl cursor-pointer transition-all flex flex-col justify-between ${
-                  rank === 1
-                    ? 'bg-[#f5f3ff] dark:bg-[#7c3aed]/20 border-2 border-[#7c3aed]'
-                    : 'rh-surface-muted hover:border-[#7c3aed]'
-                }`}
-              >
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span
-                      className={`px-2.5 py-0.5 rounded-lg text-[11px] font-extrabold uppercase ${
-                        rank === 1
-                          ? 'bg-[#7c3aed] text-white'
-                          : 'bg-gray-200 dark:bg-gray-700 text-gray-800 dark:text-gray-200'
-                      }`}
-                    >
-                      <i className={`fas ${rank === 1 ? 'fa-trophy text-amber-300' : 'fa-medal'} mr-1`}></i>
-                      Rank #{rank}
-                    </span>
-                    <span className="text-sm font-extrabold text-[#7c3aed] dark:text-[#a78bfa]">
-                      ${item.activeBid.toFixed(2)}
-                    </span>
-                  </div>
-                  <h3 className="text-sm font-extrabold line-clamp-1">{item.name}</h3>
-                  <p className="text-[11px] rh-text-muted line-clamp-1">
-                    {item.cuisine} • {item.city}
-                  </p>
-                </div>
-
-                <span className="text-[11px] font-extrabold text-[#7c3aed] dark:text-[#a78bfa] mt-3 inline-block">
-                  Open Restaurant →
-                </span>
-              </div>
-            );
-          })}
-        </div>
-
-        {/* Instant Live Bid Action Form */}
-        <form
-          onSubmit={handlePlaceBid}
-          className="lg:col-span-5 rh-surface-muted p-4 rounded-2xl flex flex-col justify-between space-y-3"
-        >
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-extrabold uppercase tracking-wider text-[#7c3aed] dark:text-[#a78bfa]">
-              <i className="fas fa-bolt mr-1.5"></i> Place Live Bid for #1 Rank
-            </span>
-            <span className="text-[11px] font-bold rh-text-muted">
-              Min raise ${minIncrement.toFixed(2)}
-            </span>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
-            <div>
-              <label className="font-bold block mb-1 text-[11px] rh-text-muted">
-                Select Restaurant
+      {/* Single-Row Bid Bar */}
+      <form
+        onSubmit={handleFormSubmit}
+        className="rh-surface rounded-xl p-4 sm:p-5 space-y-3"
+      >
+        {selectableRestaurantIds && biddableRestaurants.length === 0 ? (
+          <p className="text-xs font-medium text-amber-700 dark:text-amber-300">
+            Your restaurant can place bids once it has been approved.
+          </p>
+        ) : (
+          <div className="flex flex-col sm:flex-row sm:items-end gap-3">
+            <div className="flex-1 min-w-0">
+              <label className="block text-xs font-medium rh-text-muted mb-1">
+                Restaurant
               </label>
               <select
                 value={selectedRestId}
                 onChange={e => setSelectedRestId(e.target.value)}
-                className="w-full rh-surface rounded-xl px-3 py-2.5 font-extrabold outline-none"
+                className="w-full rh-surface-muted rounded-lg px-3 py-2 text-sm font-medium outline-none focus:border-[#7c3aed]"
               >
-                {allRestaurants.map(r => (
+                {biddableRestaurants.map(r => (
                   <option key={r.id} value={r.id}>
-                    {r.name} ({r.activeBid > 0 ? `$${r.activeBid.toFixed(2)}` : 'No bid'})
+                    {r.name}
                   </option>
                 ))}
               </select>
             </div>
 
-            <div>
-              <label className="font-bold block mb-1 text-[11px] rh-text-muted">
-                Bid Amount (Min ${minNextBid.toFixed(2)})
+            <div className="sm:w-48">
+              <label className="block text-xs font-medium rh-text-muted mb-1">
+                Bid Amount (min ${minNextBid.toFixed(2)})
               </label>
               <div className="flex items-center gap-1.5">
                 <input
@@ -222,76 +163,125 @@ export const LiveBiddingShowcase: React.FC<LiveBiddingShowcaseProps> = ({
                   min={minNextBid}
                   value={bidAmount}
                   onChange={e => setBidAmount(e.target.value)}
-                  className="w-full rh-surface rounded-xl px-3 py-2.5 font-extrabold outline-none"
+                  className="w-full rh-surface-muted rounded-lg px-3 py-2 text-sm font-medium tabular-nums outline-none focus:border-[#7c3aed]"
                   required
                 />
                 <button
                   type="button"
                   onClick={() => {
                     const current = Number(bidAmount || minNextBid);
-                    const raise = Math.max(0.01, Math.ceil(current * 5) / 100);
+                    const raise = Math.max(minIncrement, Math.ceil(current * 5) / 100);
                     setBidAmount((Math.round((current + raise) * 100) / 100).toFixed(2));
                   }}
-                  className="px-2.5 py-2.5 rounded-xl rh-surface font-extrabold text-[#7c3aed] hover:border-[#7c3aed]"
-                  title="Raise by 5%"
+                  className="px-2.5 py-2 rounded-lg rh-surface-muted text-xs font-semibold hover:border-[#7c3aed] shrink-0"
+                  title="Increase bid by 5%"
                 >
                   +5%
                 </button>
               </div>
             </div>
-          </div>
 
-          {selectableRestaurantIds && biddableRestaurants.length === 0 && (
-            <div className="p-2.5 rounded-xl text-xs font-bold bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30">
-              Your restaurant can start bidding once it has been approved.
-            </div>
-          )}
-
-          {feedback && (
-            <div
-              className={`p-2.5 rounded-xl text-xs font-bold ${
-                feedback.type === 'ok'
-                  ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30'
-                  : 'bg-red-500/15 text-red-600 dark:text-red-400 border border-red-500/30'
-              }`}
+            <button
+              type="submit"
+              disabled={Boolean(submittingId) || !selectedRestId}
+              className="rh-btn-primary px-6 py-2.5 rounded-lg text-sm font-semibold shrink-0 disabled:opacity-50"
             >
-              {feedback.text}
-            </div>
-          )}
-
-          <button
-            type="submit"
-            disabled={submitting || !selectedRestId}
-            className="w-full rh-btn-primary py-2.5 rounded-xl text-xs font-extrabold uppercase tracking-wider"
-          >
-            {submitting ? 'Updating Live Rank...' : `Bid $${Number(bidAmount || minNextBid).toFixed(2)} & Take #1 Spot`}
-          </button>
-        </form>
-      </div>
-
-      {/* Optional Extended Bid History when not compact */}
-      {!compact && biddingOverview.recentBids && biddingOverview.recentBids.length > 0 && (
-        <div className="pt-4 border-t border-gray-200 dark:border-gray-800 space-y-2.5">
-          <h4 className="text-xs font-extrabold uppercase tracking-wider rh-text-muted">
-            Recent Live Auction Activity
-          </h4>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
-            {biddingOverview.recentBids.slice(0, 4).map((b: any, i: number) => (
-              <div key={b.id} className="p-3 rounded-xl rh-surface-muted flex items-center justify-between">
-                <div className="min-w-0">
-                  <p className="font-extrabold truncate">{b.restaurant_name}</p>
-                  <p className="text-[10px] rh-text-muted">
-                    {i === 0 ? 'Current #1 Leader' : 'Runner Up Bid'}
-                  </p>
-                </div>
-                <span className="font-extrabold text-[#7c3aed] dark:text-[#a78bfa] text-sm">
-                  ${Number(b.amount).toFixed(2)}
-                </span>
-              </div>
-            ))}
+              {submittingId ? 'Placing...' : 'Place Bid'}
+            </button>
           </div>
+        )}
+
+        {feedback && (
+          <p
+            className={`text-xs font-medium ${
+              feedback.type === 'ok'
+                ? 'text-emerald-600 dark:text-emerald-400'
+                : 'text-red-600 dark:text-red-400'
+            }`}
+          >
+            {feedback.text}
+          </p>
+        )}
+      </form>
+
+      {/* Clean Scannable Ranking Table */}
+      <div className="rh-surface rounded-xl overflow-hidden">
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse text-sm">
+            <thead>
+              <tr className="border-b border-[#e4e1ee] dark:border-[#322b47] text-xs font-semibold rh-text-muted bg-[#faf9fe] dark:bg-[#181524]">
+                <th className="py-3 px-4 w-20">Rank</th>
+                <th className="py-3 px-4">Restaurant</th>
+                <th className="py-3 px-4">City</th>
+                <th className="py-3 px-4 text-right">Current Bid</th>
+                <th className="py-3 px-4 text-right w-40">Action</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#e4e1ee] dark:divide-[#322b47]">
+              {rankedRows.map((rest, idx) => {
+                const rank = idx + 1;
+                const canBidForRow =
+                  !selectableRestaurantIds || selectableRestaurantIds.includes(rest.id);
+                const isLeading = rank === 1 && rest.activeBid > 0;
+
+                return (
+                  <tr
+                    key={rest.id}
+                    className="hover:bg-[#faf9fe] dark:hover:bg-[#241f35] transition-colors"
+                  >
+                    <td className="py-3.5 px-4 font-bold tabular-nums text-[#7c3aed] dark:text-[#a78bfa]">
+                      #{rank}
+                    </td>
+                    <td className="py-3.5 px-4">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <button
+                          type="button"
+                          onClick={() => onSelectRestaurant(rest.id)}
+                          className="font-semibold hover:text-[#7c3aed] dark:hover:text-[#a78bfa] text-left"
+                        >
+                          {rest.name}
+                        </button>
+                        {selectableRestaurantIds && canBidForRow && (
+                          <span className="text-[11px] font-medium px-2 py-0.5 rounded bg-[#f5f3ff] dark:bg-[#7c3aed]/20 text-[#7c3aed] dark:text-[#a78bfa]">
+                            Your Restaurant
+                          </span>
+                        )}
+                      </div>
+                      <span className="block text-xs rh-text-muted">{rest.cuisine}</span>
+                    </td>
+                    <td className="py-3.5 px-4 rh-text-muted">{rest.city}</td>
+                    <td className="py-3.5 px-4 text-right tabular-nums font-semibold">
+                      {rest.activeBid > 0 ? (
+                        `$${Number(rest.activeBid).toFixed(2)}`
+                      ) : (
+                        <span className="font-normal rh-text-muted">No active bid</span>
+                      )}
+                    </td>
+                    <td className="py-3.5 px-4 text-right">
+                      {canBidForRow ? (
+                        isLeading ? (
+                          <span className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+                            Leading
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={Boolean(submittingId)}
+                            onClick={() => submitBid(rest.id, minNextBid)}
+                            className="px-3 py-1.5 rounded-lg text-xs font-semibold border border-[#7c3aed]/40 text-[#7c3aed] dark:text-[#a78bfa] hover:bg-[#f5f3ff] dark:hover:bg-[#7c3aed]/20 tabular-nums disabled:opacity-50"
+                          >
+                            {submittingId === rest.id ? 'Bidding...' : `Bid $${minNextBid.toFixed(2)}`}
+                          </button>
+                        )
+                      ) : null}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
         </div>
-      )}
+      </div>
     </div>
   );
 };

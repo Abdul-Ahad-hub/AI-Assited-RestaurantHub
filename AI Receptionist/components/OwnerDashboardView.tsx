@@ -15,11 +15,11 @@ export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
   onRefreshAuth
 }) => {
   const [selectedRestId, setSelectedRestId] = useState<string>(
-    ownedRestaurants[0]?.id || 'rest_abdul_ahad'
+    ownedRestaurants[0]?.id || ''
   );
   const [activeSection, setActiveSection] = useState<
     'overview' | 'orders' | 'menu' | 'ai-menu' | 'ai-assistant' | 'bidding' | 'profile' | 'new-restaurant'
-  >('overview');
+  >(ownedRestaurants.length > 0 ? 'menu' : 'new-restaurant');
 
   const [loading, setLoading] = useState(true);
   const [dashboardData, setDashboardData] = useState<any>(null);
@@ -385,14 +385,14 @@ export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
   const bidding = dashboardData?.biddingStatus;
 
   const navItems = [
-    { id: 'overview', label: 'Analytics & Overview', icon: 'fa-chart-pie' },
+    { id: 'menu', label: 'Catalog & Menu', icon: 'fa-utensils' },
+    { id: 'ai-menu', label: 'AI Menu Writer', icon: 'fa-magic' },
     { id: 'orders', label: `Live Orders (${metrics.activeOrdersCount || 0})`, icon: 'fa-concierge-bell' },
-    { id: 'menu', label: 'Menu Management', icon: 'fa-utensils' },
-    { id: 'ai-menu', label: 'AI Menu Architect', icon: 'fa-magic' },
-    { id: 'ai-assistant', label: 'Business AI Co-Pilot', icon: 'fa-robot' },
-    { id: 'bidding', label: 'Paid Ranking & Bidding', icon: 'fa-trophy' },
-    { id: 'profile', label: 'Profile, Branches & Offers', icon: 'fa-store' },
-    { id: 'new-restaurant', label: '+ Onboard Restaurant', icon: 'fa-plus-circle' }
+    { id: 'bidding', label: 'Placement Bidding', icon: 'fa-gavel' },
+    { id: 'ai-assistant', label: 'AI Business Assistant', icon: 'fa-robot' },
+    { id: 'overview', label: 'Overview & Analytics', icon: 'fa-chart-pie' },
+    { id: 'profile', label: 'Store & Offers', icon: 'fa-store' },
+    { id: 'new-restaurant', label: 'Add Restaurant', icon: 'fa-plus-circle' }
   ] as const;
 
   return (
